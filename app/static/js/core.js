@@ -95,7 +95,7 @@ export function coefFor(category, condition, completeness) {
 }
 export const complLabel = (id) => S.meta.completeness.find((x) => x.id === id)?.label || id || "";
 export const statusLabel = (s) => (S.meta?.statuses || []).find((x) => x.id === s)?.label || s;
-export const shapeFor = (c) => (["cd", "vinyle", "livre_bebe"].includes(c) ? "square" : c === "carte" ? "card" : ["jouet", "lego", "jeu_societe", "console", "autre"].includes(c) ? "box" : c === "film" || c === "jeu_video" ? "dvd" : "");
+export const shapeFor = (c) => (["cd", "vinyle", "livre_bebe"].includes(c) ? "square" : c === "carte" ? "card" : ["jouet", "lego", "jeu_societe", "console", "maison", "autre"].includes(c) ? "box" : c === "film" || c === "jeu_video" ? "dvd" : "");
 
 export function coverSrc(it) {
   if (it.cover_local) return `/media/covers/${encodeURIComponent(it.cover_local)}`;

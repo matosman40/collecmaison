@@ -46,6 +46,8 @@ def handler(req: httpx.Request):
         return httpx.Response(200, text="<srw:searchRetrieveResponse><srw:numberOfRecords>0</srw:numberOfRecords></srw:searchRetrieveResponse>")
     if "oauth2/token" in u:
         return httpx.Response(200, json={"access_token": "tok", "expires_in": 7200})
+    if "item_summary/search" in u and "3760099990017" in u:
+        return httpx.Response(200, json={"total": 0})
     if "item_summary/search" in u:
         return httpx.Response(200, json={"itemSummaries": [{"title": "x", "price": {"value": str(v), "currency": "EUR"}} for v in [3, 4, 5, 5, 6, 7, 30]]})
     if "tcgdex.net/v2/fr/cards/" in u:
@@ -54,6 +56,14 @@ def handler(req: httpx.Request):
                                          "pricing": {"cardmarket": {"low": 150, "trend": 420, "avg30": 450}}})
     if "tcgdex.net/v2/fr/cards" in u:
         return httpx.Response(200, json=[{"id": "base1-4", "localId": "4", "name": "Dracaufeu", "image": "https://a/4"}])
+    # ---- objet quelconque (bougie) trouvé par la recherche web + page produit
+    if "bing.com/search" in u and "3760099990017" in u:
+        return httpx.Response(200, text='<ol><li class="b_algo"><h2><a href="https://boutique.test/bougie-vanille">Bougie parfumée Vanille 180 g - Maison Lumière</a></h2></li>'
+                                         '<li class="b_algo"><h2><a href="https://autre.test/x">Bougie parfumée Vanille 180 g | Autre boutique</a></h2></li></ol>')
+    if "boutique.test/bougie-vanille" in u:
+        return httpx.Response(200, headers={"content-type": "text/html"}, text='<html><head><meta property="og:image" content="https://boutique.test/img.jpg">'
+            '<script type="application/ld+json">{"@context":"https://schema.org","@type":"Product","name":"Bougie parfumée Vanille Bourbon 180 g","brand":{"@type":"Brand","name":"Maison Lumière"},'
+            '"image":["https://boutique.test/bougie.jpg"],"offers":{"@type":"Offer","price":"24.90","priceCurrency":"EUR"}}</script></head></html>')
     # ---- Komga
     if "komga.test" in u:
         p = req.url.path
@@ -112,6 +122,11 @@ r = c.get("/api/lookup/barcode/9782070422647").json()
 ok(r["found"] and r["item"]["title"] == "La fin de l'Éternité" and r["item"]["subtitle"] == "Isaac Asimov" and r["item"]["publisher"] == "Gallimard",
    "Asimov, La fin de l'Éternité (Folio) trouvé via la BnF")
 ok(r["item"]["category"] == "livre", "classé en livre")
+
+# objet quelconque : une bougie, reconnue par la recherche web et la fiche du magasin
+r = c.get("/api/lookup/barcode/3760099990017").json()
+ok(r["found"] and r["item"]["title"] == "Bougie parfumée Vanille Bourbon 180 g" and r["item"]["subtitle"] == "Maison Lumière", "bougie identifiée par le web")
+ok(r["item"]["cover_url"] == "https://boutique.test/bougie.jpg" and r["item"]["extra"]["retail_price"] == 24.9, "photo et prix neuf récupérés")
 
 # scan d'un manga
 r = c.get("/api/lookup/barcode/9782723489891").json()

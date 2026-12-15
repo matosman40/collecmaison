@@ -16,6 +16,7 @@ CATEGORIES = [
     {"id": "lego", "label": "LEGO", "icon": "🧱"},
     {"id": "jeu_societe", "label": "Jeux de société", "icon": "🎲"},
     {"id": "carte", "label": "Cartes à collectionner", "icon": "🃏"},
+    {"id": "maison", "label": "Maison & déco", "icon": "🕯️"},
     {"id": "autre", "label": "Autres objets", "icon": "📦"},
 ]
 CATEGORY_IDS = {c["id"] for c in CATEGORIES}
@@ -99,6 +100,7 @@ def guess_category(text: str) -> str:
         ("bd", ["bande dessinée", "comic", "comics", "bd "]),
         ("jouet", ["toy", "jouet", "figurine", "figure", "playmobil", "hot wheels", "funko", "peluche", "poupée"]),
         ("livre", ["book", "livre", "roman"]),
+        ("maison", ["bougie", "candle", "vase", "déco", "decoration", "décoration", "vaisselle", "mug", "tasse", "assiette", "lampe", "cadre photo", "coussin", "parfum d'intérieur", "diffuseur", "photophore", "plaid"]),
     ]
     for cat, kws in rules:
         if any(k in t for k in kws):
@@ -187,6 +189,9 @@ FIELDS = {
               F("number", "Numéro", table=True), F("rarity", "Rareté"), F("finish", "Finition", "select", ["", "holo", "reverse", "foil"]),
               F("language", "Langue", "select", ["FR", "EN", "JP", "DE", "IT", "ES", "PT", "KO", "ZH"]), F("grading", "Gradation (ex : PSA 9)"),
               F("subtitle", "Illustrateur"), F("year", "Année", "number")],
+    "maison": [F("subtitle", "Marque", table=True), F("platform", "Modèle / parfum / collection", table=True), F("x.material", "Matière"),
+               F("x.size", "Dimensions / contenance"), F("x.color", "Couleur"), F("year", "Année", "number"),
+               F("completeness", "Complétude", "select", [c["id"] for c in COMPLETENESS])] + COMMON_END,
     "autre": [F("subtitle", "Marque", table=True), F("platform", "Modèle"), F("year", "Année", "number"), F("x.size", "Dimensions"),
               F("x.material", "Matière")] + COMMON_END,
 }

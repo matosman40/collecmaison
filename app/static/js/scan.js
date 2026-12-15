@@ -175,6 +175,7 @@ export function renderResult(box, res, { onDone } = {}) {
         <div class="lbl">Valeur · ${esc(condLabel(cond))}</div><div class="big">${eur(value)}</div>
         ${m ? `<div class="line">Marché ${eur(m.median)}${range ? ` · ${range}` : ""}</div><div class="src">${esc(m.source)}${m.kind === "asking" ? " — prix demandés : les ventes réelles sont souvent un peu plus basses" : ""}</div>`
             : `<div class="line">Pas de prix automatique${S.meta.services.ebay ? "" : " (ajoute ta clé eBay gratuite dans les Réglages pour couvrir presque tout)"}. Regarde les ventes réelles ci-dessous.</div>`}
+        ${x.retail_price ? `<div class="line" style="margin-top:6px">Prix neuf constaté : <b style="color:var(--text)">${eur(x.retail_price)}</b>${x.retail_source ? ` (${esc(x.retail_source)})` : ""}</div>` : ""}
         ${value ? trioHTML(value) : ""}
         <div class="form" style="margin-top:12px;position:relative;z-index:1"><div class="field"><label>Prix demandé (€)</label><input class="input" id="ask" inputmode="decimal" placeholder="ex : 2" value="${esc(asked)}"></div>
           ${value ? `<div class="field" style="align-self:end"><div class="muted" style="font-size:12.5px;padding-bottom:10px">Achète si c'est en dessous de <b class="val">${eur(resale(value).maxBuy)}</b></div></div>`

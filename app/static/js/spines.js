@@ -1,9 +1,9 @@
 // Tranches de livres dessinées à partir de la couverture (ou vraie photo de la tranche)
 import { $, $$, esc, coverSrc } from "./core.js";
 
-const SPINE_H = { livre_enfant: 150, livre_bebe: 82, magazine: 168, livre: 124, manga: 118, bd: 152, cd: 112, vinyle: 172, film: 146, jeu_video: 146, console: 138, jeu_societe: 158, lego: 150, jouet: 140, carte: 92, autre: 130 };
+const SPINE_H = { livre_enfant: 150, livre_bebe: 82, magazine: 168, livre: 124, manga: 118, bd: 152, cd: 112, vinyle: 172, film: 146, jeu_video: 146, console: 138, jeu_societe: 158, lego: 150, jouet: 140, carte: 92, maison: 120, autre: 130 };
 const SPINE_PAGES = { livre: 300, manga: 190, bd: 56, livre_enfant: 28 };
-const SPINE_W = { livre_bebe: 34, magazine: 6, cd: 11, vinyle: 7, film: 15, jeu_video: 15, console: 40, jeu_societe: 54, lego: 46, jouet: 40, carte: 6, autre: 30 };
+const SPINE_W = { maison: 40, livre_bebe: 34, magazine: 6, cd: 11, vinyle: 7, film: 15, jeu_video: 15, console: 40, jeu_societe: 54, lego: 46, jouet: 40, carte: 6, autre: 30 };
 const hue = (t) => { let h = 0; for (const ch of String(t)) h = (h * 31 + ch.charCodeAt(0)) % 360; return h; };
 export function spineHTML(it, scale = 1) {
   const x = it.extra || {}, c = it.category;

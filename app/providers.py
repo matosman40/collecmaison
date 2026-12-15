@@ -7,6 +7,7 @@ Sans clé, la source est simplement ignorée.
 import asyncio
 import base64
 import html
+import json
 import os
 import re
 import statistics
@@ -383,18 +384,24 @@ async def upcitemdb(c, code):
 
 
 async def openproductsfacts(c, code):
-    try:
-        r = await c.get(f"https://world.openproductsfacts.org/api/v2/product/{code}.json")
+    """Bases ouvertes Open*Facts : objets, alimentaire, cosmétiques, animaux (interrogées ensemble)."""
+    hosts = ["world.openproductsfacts.org", "world.openfoodfacts.org", "world.openbeautyfacts.org", "world.openpetfoodfacts.org"]
+
+    async def one(h):
+        r = await c.get(f"https://{h}/api/v2/product/{code}.json", params={"fields": "product_name,product_name_fr,brands,image_front_url,image_url,categories,quantity"}, timeout=10)
         d = r.json()
         if d.get("status") == 1:
-            p = d["product"]
+            p = d.get("product") or {}
             name = p.get("product_name_fr") or p.get("product_name")
             if name:
-                return {"title": name, "subtitle": p.get("brands", ""), "cover_url": p.get("image_front_url", ""),
-                        "category": guess_category(f"{p.get('categories', '')} {name}"),
-                        "source": "openproductsfacts", "barcode": code}
-    except Exception:
-        pass
+                return {"title": name + (f" ({p['quantity']})" if p.get("quantity") else ""), "subtitle": (p.get("brands") or "").split(",")[0],
+                        "cover_url": p.get("image_front_url") or p.get("image_url", ""), "category": guess_category(f"{p.get('categories', '')} {name}"),
+                        "source": h.split(".")[1], "barcode": code}
+        return None
+
+    for res in await asyncio.gather(*[one(h) for h in hosts], return_exceptions=True):
+        if isinstance(res, dict):
+            return res
     return None
 
 
@@ -558,36 +565,122 @@ def _web_titles_to_name(titles, code):
 
 
 async def web_identify(c, code):
-    """Cherche le code sur le web (DuckDuckGo, Bing) et en déduit le nom de l'objet : marche pour tout ce qui se vend."""
-    titles, errors = [], []
+    """Cherche le code sur plusieurs moteurs (Bing, DuckDuckGo, Mojeek, Yahoo), déduit le nom de l'objet des titres,
+    puis ouvre la page d'un magasin pour récupérer le vrai nom, la photo, la marque et le prix neuf."""
+    from urllib.parse import unquote, urlparse, parse_qs
     h = {"User-Agent": BROWSER_UA, "Accept": "text/html,application/xhtml+xml", "Accept-Language": "fr-FR,fr;q=0.9,en;q=0.6"}
+    strip = lambda t: html.unescape(re.sub(r"<[^>]+>", "", t or "")).strip()
+
+    async def bing():
+        r = await c.get("https://www.bing.com/search", params={"q": code, "setlang": "fr", "cc": "FR"}, timeout=12,
+                        headers={**h, "Cookie": "SRCHHPGUSR=SRCHLANG=fr; _EDGE_CD=m=fr-fr; BCP=AD=1&AL=1&SM=1"})
+        return [(strip(t), u) for u, t in re.findall(r'<li class="b_algo".*?<h2[^>]*>\s*<a[^>]*href="([^"]+)"[^>]*>(.*?)</a>', r.text, re.S)]
 
     async def ddg():
         r = await c.get("https://html.duckduckgo.com/html/", params={"q": code, "kl": "fr-fr"}, headers=h, timeout=12)
-        return [html.unescape(re.sub(r"<[^>]+>", "", t)).strip() for t in re.findall(r'class="result__a"[^>]*>(.*?)</a>', r.text, re.S)]
+        out = []
+        for u, t in re.findall(r'class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>', r.text, re.S) + [(u, t) for t, u in []]:
+            q = parse_qs(urlparse(html.unescape(u)).query).get("uddg")
+            out.append((strip(t), unquote(q[0]) if q else html.unescape(u)))
+        if not out:  # l'ordre des attributs varie
+            out = [(strip(t), "") for t in re.findall(r'class="result__a"[^>]*>(.*?)</a>', r.text, re.S)]
+        return out
 
-    async def bing():
-        r = await c.get("https://www.bing.com/search", params={"q": code, "setlang": "fr", "cc": "FR"}, headers=h, timeout=12)
-        return [html.unescape(re.sub(r"<[^>]+>", "", t)).strip() for t in re.findall(r"<h2[^>]*>\s*<a[^>]*>(.*?)</a>\s*</h2>", r.text, re.S)]
+    async def ddg_lite():
+        r = await c.post("https://lite.duckduckgo.com/lite/", data={"q": code, "kl": "fr-fr"}, headers=h, timeout=12)
+        return [(strip(t), html.unescape(u)) for u, t in re.findall(r'<a[^>]+href="([^"]+)"[^>]*class=.result-link.[^>]*>(.*?)</a>', r.text, re.S)]
 
-    for res in await asyncio.gather(ddg(), bing(), return_exceptions=True):
+    async def mojeek():
+        r = await c.get("https://www.mojeek.com/search", params={"q": code}, headers=h, timeout=12)
+        out = re.findall(r'<a[^>]*class="title"[^>]*href="([^"]+)"[^>]*>(.*?)</a>', r.text, re.S) or re.findall(r'<a[^>]*href="([^"]+)"[^>]*class="title"[^>]*>(.*?)</a>', r.text, re.S)
+        return [(strip(t), html.unescape(u)) for u, t in out]
+
+    async def yahoo():
+        r = await c.get("https://search.yahoo.com/search", params={"p": code}, headers=h, timeout=12)
+        out = []
+        for u, t in re.findall(r'<h3[^>]*class="[^"]*title[^"]*"[^>]*>\s*<a[^>]*href="([^"]+)"[^>]*>(.*?)</a>', r.text, re.S):
+            m = re.search(r"/RU=([^/]+)/", u)
+            out.append((strip(re.sub(r"<span[^>]*>.*?</span>", " ", t, flags=re.S)) or strip(t), unquote(m.group(1)) if m else html.unescape(u)))
+        return out
+
+    results = []
+    for res in await asyncio.gather(bing(), ddg(), ddg_lite(), mojeek(), yahoo(), return_exceptions=True):
         if isinstance(res, list):
-            titles += res[:8]
-        else:
-            errors.append(type(res).__name__)
-    titles = [t for t in titles if t]
+            results += [(t, u) for t, u in res[:8] if t]
+    titles = [t for t, _ in results]
+    # on ne garde que les résultats qui parlent vraiment de ce code (ou dont le titre revient ailleurs)
     if not titles:
         return None
     name, second = _web_titles_to_name(titles, code)
-    if not name:
+    item = {"title": name or "", "subtitle": second if second and len(second) < 60 else "", "category": guess_category(" ".join(titles)),
+            "source": "web", "barcode": code, "extra": {"web_titles": titles[:6]}}
+    # page produit d'un magasin : vrai nom, photo, marque, prix neuf (balises og: et JSON-LD)
+    skip = ("bing.", "duckduckgo.", "yahoo.", "mojeek.", "google.", "youtube.", "facebook.", "pinterest.", "wikipedia.", "barcodelookup", "upcitemdb", "ean-search", "openfoodfacts")
+    tried = 0
+    for t, u in results:
+        if tried >= 3 or not u.startswith("http") or any(s in u for s in skip):
+            continue
+        tried += 1
+        try:
+            r = await c.get(u, headers=h, timeout=8, follow_redirects=True)
+            if r.status_code >= 400 or "html" not in r.headers.get("content-type", ""):
+                continue
+            page = r.text[:400000]
+            meta = lambda prop: (re.search(rf'<meta[^>]+(?:property|name)=["\']{prop}["\'][^>]+content=["\']([^"\']+)', page, re.I)
+                                 or re.search(rf'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name)=["\']{prop}["\']', page, re.I))
+            prod = None
+            for block in re.findall(r'<script[^>]+application/ld\+json[^>]*>(.*?)</script>', page, re.S | re.I):
+                try:
+                    data = json.loads(block.strip())
+                except Exception:
+                    continue
+                stack = data if isinstance(data, list) else [data]
+                while stack:
+                    d = stack.pop()
+                    if isinstance(d, dict):
+                        if "@graph" in d:
+                            stack += d["@graph"]
+                        typ = d.get("@type")
+                        if typ == "Product" or (isinstance(typ, list) and "Product" in typ):
+                            prod = d
+                            break
+                if prod:
+                    break
+            title = (prod or {}).get("name") or (meta("og:title").group(1) if meta("og:title") else "")
+            img = (prod or {}).get("image") or (meta("og:image").group(1) if meta("og:image") else "")
+            if isinstance(img, list):
+                img = img[0] if img else ""
+            if isinstance(img, dict):
+                img = img.get("url", "")
+            brand = (prod or {}).get("brand")
+            brand = brand.get("name", "") if isinstance(brand, dict) else (brand or "")
+            offers = (prod or {}).get("offers") or {}
+            if isinstance(offers, list):
+                offers = offers[0] if offers else {}
+            price = offers.get("price") or offers.get("lowPrice") if isinstance(offers, dict) else None
+            if title:
+                title = html.unescape(title).split(" | ")[0].split(" - Achat")[0].strip()
+                if not item["title"] or len(title) < 140:
+                    item["title"] = title
+                if img and img.startswith("http"):
+                    item["cover_url"] = img
+                if brand and not item.get("subtitle"):
+                    item["subtitle"] = html.unescape(str(brand))
+                if price:
+                    try:
+                        item["extra"]["retail_price"] = round(float(str(price).replace(",", ".")), 2)
+                        item["extra"]["retail_source"] = urlparse(u).netloc.replace("www.", "")
+                    except ValueError:
+                        pass
+                item["category"] = guess_category(f"{title} {' '.join(titles)}")
+                break
+        except Exception:
+            continue
+    if not item["title"]:
         return None
-    blob = " ".join(titles)
-    cat_ = guess_category(blob)
     if is_isbn(code):
-        low = blob.lower()
-        cat_ = book_category(low)
-    return {"title": name, "subtitle": second if second and len(second) < 60 else "", "category": cat_, "source": "web", "barcode": code,
-            "extra": {"web_titles": titles[:6]}}
+        item["category"] = book_category(" ".join(titles).lower())
+    return item
 
 
 async def _probe(coro):
@@ -606,7 +699,7 @@ async def identify_barcode(code: str):
         jobs = {"Livres": books_by_isbn(c, code)} if isbn else {}
         if not isbn:
             jobs["Musique (Discogs/MusicBrainz)"] = music_by_barcode(c, code)
-        jobs.update({"UPCitemdb": upcitemdb(c, code), "Open Products Facts": openproductsfacts(c, code), "eBay": ebay_identify(c, code)})
+        jobs.update({"UPCitemdb": upcitemdb(c, code), "Open Facts (objets, alimentaire, beauté)": openproductsfacts(c, code), "eBay": ebay_identify(c, code)})
         res = dict(zip(jobs, await asyncio.gather(*[_probe(j) for j in jobs.values()])))
         for k, (r, s) in res.items():
             if k == "Livres":
@@ -620,7 +713,7 @@ async def identify_barcode(code: str):
         music = get("Musique (Discogs/MusicBrainz)")
         if not best and music and music.get("category") in ("cd", "vinyle"):
             best = music
-        for cand in (get("UPCitemdb"), get("eBay"), get("Open Products Facts"), music):
+        for cand in (get("UPCitemdb"), get("eBay"), get("Open Facts (objets, alimentaire, beauté)"), music):
             if not best and cand:
                 best = cand
         if not best:  # dernier recours : le web
@@ -643,7 +736,7 @@ async def identify_barcode(code: str):
                 m = re.search(r"(?:n[°o.]?|numéro|#)\s*(\d+)", best.get("title", ""), re.I)
                 if m and not best.get("volume"):
                     best["volume"] = m.group(1)
-            for cand in (get("UPCitemdb"), get("eBay"), get("Open Products Facts")):
+            for cand in (get("UPCitemdb"), get("eBay"), get("Open Facts (objets, alimentaire, beauté)")):
                 if cand and best.get("category") == "autre" and cand.get("category") != "autre":
                     best["category"] = cand["category"]
                 if cand and not best.get("cover_url") and cand.get("cover_url"):
@@ -665,7 +758,10 @@ async def diagnostic():
         ("UPCitemdb", "GET", "https://api.upcitemdb.com/prod/trial/lookup", {"upc": "045496590420"}, {}, lambda r: '"items"' in r.text and '"items":[]' not in r.text),
         ("Open Products Facts", "GET", "https://world.openproductsfacts.org/api/v2/product/3017620422003.json", {}, {}, lambda r: r.status_code < 500),
         ("DuckDuckGo", "GET", "https://html.duckduckgo.com/html/", {"q": "9782070422647"}, {"User-Agent": BROWSER_UA}, lambda r: "result__a" in r.text),
-        ("Bing", "GET", "https://www.bing.com/search", {"q": "9782070422647"}, {"User-Agent": BROWSER_UA}, lambda r: "<h2" in r.text),
+        ("Bing", "GET", "https://www.bing.com/search", {"q": "9782070422647", "setlang": "fr"}, {"User-Agent": BROWSER_UA, "Cookie": "BCP=AD=1&AL=1&SM=1"}, lambda r: 'class="b_algo"' in r.text),
+        ("Mojeek", "GET", "https://www.mojeek.com/search", {"q": "9782070422647"}, {"User-Agent": BROWSER_UA}, lambda r: 'class="title"' in r.text),
+        ("Yahoo", "GET", "https://search.yahoo.com/search", {"p": "9782070422647"}, {"User-Agent": BROWSER_UA}, lambda r: "<h3" in r.text),
+        ("Open Food Facts", "GET", "https://world.openfoodfacts.org/api/v2/product/3017620422003.json", {}, {}, lambda r: '"status":1' in r.text.replace(" ", "")),
         ("TCGdex (Pokémon)", "GET", "https://api.tcgdex.net/v2/fr/cards", {"name": "dracaufeu", "pagination:itemsPerPage": "1"}, {}, lambda r: '"id"' in r.text),
         ("Scryfall (Magic)", "GET", "https://api.scryfall.com/cards/named", {"fuzzy": "lightning bolt"}, {}, lambda r: '"name"' in r.text),
     ]

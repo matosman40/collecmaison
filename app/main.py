@@ -23,7 +23,7 @@ from . import cards, catalog, config, db, enrich, komga, providers, tunnel
 from .config import get as cfg
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
-VERSION = "2.14.0"
+VERSION = "2.14.1"
 BUILD = os.environ.get("BUILD_SHA", "")[:7]
 BUILD_DATE = os.environ.get("BUILD_DATE", "")  # ex : 2026-12-15T13:20 (heure de Paris), posé par GitHub Actions
 
@@ -1289,7 +1289,15 @@ def _vkey(title, year=""):
 async def videotheque(source: str = "mix", q: str = "", kind: str = "", refresh: int = 0):
     """source : mix (tout), physique (DVD/Blu-ray), plex, numerique (achats Apple TV, Google…)."""
     with db.connect() as c:
-        rows = [db.row_to_dict(r) for r in c.execute("SELECT * FROM items WHERE category='film' AND status NOT IN ('sold','wishlist')")]
+        # films et séries physiques, y compris ceux qu'un scan a rangés ailleurs (« autre ») mais qui sont des DVD / Blu-ray
+        rows = [db.row_to_dict(r) for r in c.execute(
+            """SELECT * FROM items WHERE status NOT IN ('sold','wishlist') AND (category='film' OR (category IN ('autre','jouet','maison')
+               AND (platform IN ('DVD','Blu-ray','Blu-ray 4K UHD','Blu-ray 3D','VHS','Coffret DVD','Coffret Blu-ray','Steelbook')
+                    OR lower(title) LIKE '%dvd%' OR lower(title) LIKE '%blu-ray%' OR lower(title) LIKE '%bluray%' OR lower(title) LIKE '%blu ray%')))""")]
+        for it in rows:  # on les range dans la bonne catégorie au passage
+            if it["category"] != "film":
+                c.execute("UPDATE items SET category='film' WHERE id=?", (it["id"],))
+                it["category"] = "film"
     try:
         px = await plex.index(force=bool(refresh)) if source in ("mix", "plex") or plex.configured() else []
     except Exception:

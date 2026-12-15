@@ -15,6 +15,7 @@ TTL_MISS = 14 * 86400
 def _n(s: str) -> str:
     s = unicodedata.normalize("NFKD", (s or "").lower())
     s = "".join(ch for ch in s if not unicodedata.combining(ch))
+    s = re.sub(r"(?<=[a-z])(?=\d)|(?<=\d)(?=[a-z])", " ", s)   # « t08 » -> « t 08 »
     return re.sub(r"[^a-z0-9]+", " ", s).strip()
 
 

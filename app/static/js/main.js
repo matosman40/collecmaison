@@ -3,7 +3,8 @@ import { $, $$, S, api, closeSheet, ic, view, esc, openPhoneSheet } from "./core
 import { viewLibrary, invalidateLibrary, closePick } from "./library.js";
 import { viewItem, openItemSheet } from "./item.js";
 import { viewScan, stopCamera } from "./scan.js";
-import { viewLecture, viewSerie, viewReader, leaveReader } from "./reading.js";
+import { viewLecture, viewSerie } from "./reading.js";
+import { viewReader, leaveReader } from "./reader.js";
 import { viewStats, viewWishlist, viewSettings } from "./pages.js";
 
 const NAV = [["biblio", "library", "Bibliothèque"], ["lecture", "read", "Lecture"], ["scan", "scan", "Scanner"], ["envies", "star", "Envies"], ["stats", "chart", "Valeur"]];

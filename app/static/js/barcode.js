@@ -40,8 +40,17 @@ async function nativeDetector() {
   } catch (e) { return null; }
 }
 
+// lecture par le serveur (zxing-cpp) : marche avec n'importe quel téléphone ou navigateur
+export async function serverDecode(blob) {
+  const fd = new FormData(); fd.append("file", blob, "frame.jpg");
+  const r = await fetch("/api/decode", { method: "POST", body: fd });
+  if (!r.ok) return null;
+  const { codes } = await r.json();
+  return (codes || []).find(validCode) || null;
+}
+
 export class Scanner {
-  constructor(video, onCode) { this.video = video; this.onCode = onCode; this.running = false; this.canvas = document.createElement("canvas"); this.last = ""; this.hits = 0; this.n = 0; }
+  constructor(video, onCode) { this.video = video; this.onCode = onCode; this.running = false; this.canvas = document.createElement("canvas"); this.sc = document.createElement("canvas"); this.last = ""; this.hits = 0; this.n = 0; this.busy = false; }
   async start() {
     this.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
     this.video.srcObject = this.stream;
@@ -54,6 +63,7 @@ export class Scanner {
     this.engine = this.native ? "natif" : window.ZXing ? "ZXing" : "aucun";
     this.running = true;
     this.loop();
+    this.serverLoop();
     return this;
   }
   get hasTorch() { return !!this.caps?.torch; }
@@ -80,6 +90,23 @@ export class Scanner {
       await new Promise((r) => setTimeout(r, this.native ? 90 : 60));
     }
   }
+  // en parallèle, une image toutes les ~0,7 s est confiée au serveur
+  async serverLoop() {
+    while (this.running) {
+      await new Promise((r) => setTimeout(r, 700));
+      if (!this.running || this.paused || this.busy || this.video.readyState < 2) continue;
+      const v = this.video, vw = v.videoWidth, vh = v.videoHeight; if (!vw) continue;
+      this.busy = true;
+      try {
+        const sx = vw * 0.04, sw = vw * 0.92, sy = vh * 0.22, sh = vh * 0.56, s = Math.min(1, 1400 / sw);
+        const c = this.sc; c.width = Math.round(sw * s); c.height = Math.round(sh * s);
+        c.getContext("2d").drawImage(v, sx, sy, sw, sh, 0, 0, c.width, c.height);
+        const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.85));
+        const code = blob && !this.paused ? await serverDecode(blob) : null;
+        if (code && this.running && !this.paused) this.onCode(code);
+      } catch (e) {} finally { this.busy = false; }
+    }
+  }
   async decodeFrame() {
     const v = this.video, vw = v.videoWidth, vh = v.videoHeight;
     if (!vw) return null;
@@ -101,6 +128,7 @@ export class Scanner {
 
 // Photo prise avec l'appareil (souvent plus net qu'en direct) : plusieurs tailles et rotations
 export async function decodeImage(file) {
+  try { const sc = await serverDecode(file); if (sc) return sc; } catch (e) {}
   const bmp = await createImageBitmap(file);
   const det = await nativeDetector();
   if (det) {

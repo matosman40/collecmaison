@@ -152,6 +152,10 @@ ok(all(i["location"] == "Salon" for i in c.get("/api/items?limit=100").json()["i
 ok(c.get("/api/stats").json()["refs"] == 2, "statistiques")
 ok(c.get("/api/export.csv").text.startswith("﻿id;"), "export CSV")
 
+# lecture du code-barres par le serveur (photo réelle d'un code EAN légèrement flou et penché)
+with open(os.path.join(os.path.dirname(__file__), "barcode_9782070422647.png"), "rb") as f:
+    ok(c.post("/api/decode", files={"file": ("p.png", f, "image/png")}).json()["codes"] == ["9782070422647"], "code-barres lu par le serveur")
+
 # mot de passe
 c.put("/api/settings", json={"values": {"APP_PASSWORD": "secret"}})
 anon = TestClient(main.app)

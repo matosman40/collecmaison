@@ -21,7 +21,7 @@ from . import cards, catalog, config, db, enrich, komga, providers, tunnel
 from .config import get as cfg
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
-VERSION = "2.1.0"
+VERSION = "2.2.0"
 BUILD = os.environ.get("BUILD_SHA", "")[:7]
 
 app = FastAPI(title="CollecMaison", version=VERSION)
@@ -933,3 +933,33 @@ async def tunnel_status():
 @app.get("/api/diagnostic")
 async def diagnostic():
     return {"version": VERSION, "build": BUILD, "results": await providers.diagnostic()}
+
+
+# ---------------------------------------------------------------- lecture de code-barres par le serveur (zxing-cpp)
+@app.post("/api/decode")
+async def decode_barcode(file: UploadFile = File(...)):
+    import zxingcpp
+    from PIL import Image, ImageOps
+    data = await file.read()
+    if len(data) > 15 * 1024 * 1024:
+        raise HTTPException(413)
+    try:
+        img = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("L")
+    except Exception:
+        raise HTTPException(400, "Image illisible")
+    F = zxingcpp.BarcodeFormat
+    wanted = F.EAN13 | F.EAN8 | F.UPCA | F.UPCE | F.Code128 | F.Code39
+    codes = []
+    for scale in (1.0, 0.6, 1.6):
+        im = img if scale == 1.0 else img.resize((max(1, int(img.width * scale)), max(1, int(img.height * scale))))
+        try:
+            res = zxingcpp.read_barcodes(im, formats=wanted, try_rotate=True, try_downscale=True)
+        except TypeError:
+            res = zxingcpp.read_barcodes(im)
+        for r in res:
+            t = (r.text or "").strip()
+            if t and t not in codes:
+                codes.append(t)
+        if codes:
+            break
+    return {"codes": codes}

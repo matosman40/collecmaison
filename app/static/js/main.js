@@ -7,6 +7,7 @@ import { viewLecture, viewSerie } from "./reading.js";
 import { viewReader, leaveReader } from "./reader.js";
 import { viewStats, viewWishlist, viewSettings, viewHistory } from "./pages.js";
 import { viewVideo } from "./video.js";
+import { viewQuality } from "./quality.js";
 
 const NAV = [["biblio", "library", "Bibliothèque"], ["lecture", "read", "Lecture"], ["video", "film", "Vidéos"], ["scan", "scan", "Scanner"], ["envies", "star", "Envies"], ["stats", "chart", "Valeur"]];
 
@@ -46,6 +47,7 @@ async function routeInner() {
     if (v === "scan") return await viewScan();
     if (v === "lecture") return await viewLecture();
     if (v === "video") return await viewVideo();
+    if (v === "qualite") return await viewQuality();
     if (v === "lire" && a) return await viewReader(a);
     if (v === "envies") return await viewWishlist();
     if (v === "stats") return await viewStats();

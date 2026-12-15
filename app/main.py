@@ -21,10 +21,11 @@ from fastapi.staticfiles import StaticFiles
 from . import covers, plex, shelf
 from . import cards, catalog, config, db, enrich, komga, providers, tunnel
 from . import series as tvs
+from . import bookcheck
 from .config import get as cfg
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
-VERSION = "2.19.1"
+VERSION = "2.20.0"
 BUILD = os.environ.get("BUILD_SHA", "")[:7]
 BUILD_DATE = os.environ.get("BUILD_DATE", "")  # ex : 2026-12-15T13:20 (heure de Paris), posé par GitHub Actions
 
@@ -1901,6 +1902,8 @@ async def fix_cover(item_id: int, force: bool = False) -> bool:
                     break
             if not shared:  # couverture de la série (AniList, MangaDex sans tome) : pas celle du tome
                 shared = any(k in it["cover_url"] for k in ("anilist", "s4.anilist.co")) or "mangadex" in it["cover_url"] and ".512." not in it["cover_url"]
+    if (it.get("extra") or {}).get("verified") and not force:
+        return False
     if it.get("cover_url") and not shared and not force:
         return False
     if it.get("photo") and not force:
@@ -2039,6 +2042,192 @@ async def reidentify(item_id: int, request: Request):
         await _download_cover(item_id, r["cover_url"])
     with db.connect() as c:
         return _item_full(c, item_id)
+
+
+# ======================================================================== qualité des fiches livres : réanalyse, validation, verrouillage
+def _book_rows(c, only=None):
+    q = "SELECT * FROM items WHERE category IN ('livre','manga','bd','livre_enfant','livre_bebe') AND status NOT IN ('sold')"
+    return [db.row_to_dict(r) for r in c.execute(q)]
+
+
+def _slim(it):
+    return {k: it.get(k) for k in ("id", "title", "barcode", "cover_url", "volume", "category")}
+
+
+@app.post("/api/items/{item_id}/analyse")
+async def analyse_item(item_id: int):
+    """Réanalyse un livre auprès de toutes les sources : ne modifie RIEN, renvoie une proposition à valider."""
+    with db.connect() as c:
+        it = db.row_to_dict(c.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone())
+        others = [_slim(o) for o in _book_rows(c)]
+    if not it:
+        raise HTTPException(404)
+    async with providers.client() as cl:
+        res = await asyncio.wait_for(bookcheck.analyse(cl, it, others), timeout=45)
+    try:
+        imgs = await asyncio.wait_for(item_images(item_id, ""), timeout=20)
+        res["covers"] = imgs["images"][:10]
+    except Exception:
+        res["covers"] = []
+    with db.connect() as c:
+        c.execute("INSERT OR REPLACE INTO book_analysis(item_id, data, confidence, ts) VALUES (?,?,?,datetime('now'))", (item_id, json.dumps(res, ensure_ascii=False), res["confidence"]))
+    return res
+
+
+@app.post("/api/items/{item_id}/apply")
+async def apply_analysis(item_id: int, request: Request):
+    """Applique ce que l'utilisateur a coché : {fields:{clé: valeur}, cover_url, ratings, verify}."""
+    body = await request.json()
+    with db.connect() as c:
+        it = db.row_to_dict(c.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone())
+    if not it:
+        raise HTTPException(404)
+    f = body.get("fields") or {}
+    upd, x = {}, dict(it.get("extra") or {})
+    for k in ("title", "subtitle", "publisher", "year", "volume", "barcode"):
+        if k in f and f[k] is not None:
+            upd[k] = str(f[k]).strip()
+    for k in ("series", "pages", "language", "genres", "summary"):
+        if k in f and f[k] not in (None, ""):
+            x[k] = f[k]
+    if body.get("ratings") is not None:
+        x["ratings"] = body["ratings"]
+    if body.get("verify") is True:
+        x["verified"] = {"at": datetime.now().strftime("%Y-%m-%d %H:%M")}
+    elif body.get("verify") is False:
+        x.pop("verified", None)
+    upd["extra"] = json.dumps(x, ensure_ascii=False)
+    new_cover = body.get("cover_url") or ""
+    if new_cover and new_cover != it.get("cover_url"):
+        upd["cover_url"], upd["cover_local"] = new_cover, ""
+    with db.connect() as c:
+        c.execute(f"UPDATE items SET {','.join(f'{k}=?' for k in upd)}, updated_at=datetime('now') WHERE id=?", list(upd.values()) + [item_id])
+        c.execute("DELETE FROM book_analysis WHERE item_id=?", (item_id,))
+    if new_cover:
+        with db.connect() as c:
+            r = c.execute("SELECT cover_url, cover_local FROM items WHERE id=?", (item_id,)).fetchone()
+        if r and r["cover_url"] and not r["cover_local"]:
+            await _download_cover(item_id, r["cover_url"])
+    with db.connect() as c:
+        return _item_full(c, item_id)
+
+
+@app.post("/api/items/{item_id}/verify")
+async def verify_item(item_id: int, request: Request):
+    """Verrouille (✔ vérifiée) ou déverrouille une fiche : les mises à jour automatiques n'y touchent plus."""
+    on = bool((await request.json()).get("verified", True))
+    with db.connect() as c:
+        it = db.row_to_dict(c.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone())
+        if not it:
+            raise HTTPException(404)
+        x = dict(it.get("extra") or {})
+        if on:
+            x["verified"] = {"at": datetime.now().strftime("%Y-%m-%d %H:%M")}
+        else:
+            x.pop("verified", None)
+        c.execute("UPDATE items SET extra=? WHERE id=?", (json.dumps(x, ensure_ascii=False), item_id))
+        if on:
+            c.execute("DELETE FROM book_analysis WHERE item_id=?", (item_id,))
+        return _item_full(c, item_id)
+
+
+@app.get("/api/quality")
+async def quality():
+    """Contrôle instantané (sans internet) de toutes les fiches livres : anomalies détectées, fiches vérifiées."""
+    with db.connect() as c:
+        books = _book_rows(c)
+        analysed = {r["item_id"]: r["confidence"] for r in c.execute("SELECT item_id, confidence FROM book_analysis")}
+    slim = [_slim(b) for b in books]
+    counts, items, verified = {}, [], 0
+    for b in books:
+        x = b.get("extra") or {}
+        if x.get("verified"):
+            verified += 1
+            continue
+        fl = [f for f in bookcheck.quick_flags(b, slim) if f["level"] in ("warn", "error")]
+        for f in fl:
+            counts[f["code"]] = counts.get(f["code"], 0) + 1
+        if fl:
+            items.append({"id": b["id"], "title": b["title"], "subtitle": b.get("subtitle", ""), "cover": b.get("cover_local") and f"/media/covers/{b['cover_local']}" or b.get("cover_url", ""),
+                          "flags": fl, "analysed": b["id"] in analysed, "confidence": analysed.get(b["id"]), "worst": min(f["level"] for f in fl)})
+    items.sort(key=lambda i: (i["worst"] != "error", -len(i["flags"]), i["title"].lower()))
+    return {"total": len(books), "verified": verified, "to_check": len(items), "counts": counts, "items": items[:600], "job": _qjob}
+
+
+_qjob = {"running": False, "done": 0, "total": 0, "filled": 0, "current": "", "auto": False}
+AUTO_FIELDS = ("publisher", "subtitle", "year", "pages", "language", "genres", "summary", "series")
+
+
+async def _quality_run(ids, auto):
+    _qjob.update(running=True, done=0, total=len(ids), filled=0, auto=auto)
+    for i in ids:
+        try:
+            with db.connect() as c:
+                it = db.row_to_dict(c.execute("SELECT * FROM items WHERE id=?", (i,)).fetchone())
+            if not it or (it.get("extra") or {}).get("verified"):
+                continue
+            _qjob["current"] = it["title"]
+            res = await analyse_item(i)
+            if auto:  # on ne COMPLÈTE que les champs vides confirmés ; on ne change jamais une valeur existante
+                f = {r["key"]: r["proposed"] for r in res["rows"] if r["status"] == "fill" and r["key"] in AUTO_FIELDS and (r["strong"] or r["key"] in ("pages", "language", "year"))}
+                if f:
+                    await apply_analysis_direct(i, f)
+                    _qjob["filled"] += len(f)
+        except Exception:
+            pass
+        _qjob["done"] += 1
+        await asyncio.sleep(1.0)
+    _qjob.update(running=False, current="")
+
+
+async def apply_analysis_direct(item_id, fields):
+    with db.connect() as c:
+        it = db.row_to_dict(c.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone())
+        x = dict(it.get("extra") or {})
+        upd = {}
+        for k, v in fields.items():
+            if k in ("subtitle", "publisher", "year"):
+                upd[k] = str(v)
+            else:
+                x[k] = v
+        upd["extra"] = json.dumps(x, ensure_ascii=False)
+        c.execute(f"UPDATE items SET {','.join(f'{k}=?' for k in upd)}, updated_at=datetime('now') WHERE id=?", list(upd.values()) + [item_id])
+
+
+@app.post("/api/quality/run")
+async def quality_run(bg: BackgroundTasks, scope: str = "flagged", auto: int = 0):
+    """Réanalyse en arrière-plan les fiches à contrôler (scope=flagged) ou toutes les fiches non vérifiées (scope=all)."""
+    if _qjob["running"]:
+        return _qjob
+    with db.connect() as c:
+        books = _book_rows(c)
+    slim = [_slim(b) for b in books]
+    ids = [b["id"] for b in books if not (b.get("extra") or {}).get("verified")
+           and (scope == "all" or any(f["level"] in ("warn", "error") for f in bookcheck.quick_flags(b, slim)))]
+    _qjob.update(running=True, done=0, total=len(ids), filled=0, current="", auto=bool(auto))
+    bg.add_task(_quality_run, ids, bool(auto))
+    return _qjob
+
+
+@app.get("/api/quality/review")
+async def quality_review():
+    """Fiches déjà réanalysées qui attendent une décision : changements proposés, compléments, anomalies."""
+    out = []
+    with db.connect() as c:
+        for r in c.execute("SELECT a.item_id, a.data, a.confidence, i.title, i.subtitle, i.cover_url, i.cover_local, i.extra FROM book_analysis a JOIN items i ON i.id=a.item_id"):
+            x = json.loads(r["extra"] or "{}")
+            if x.get("verified"):
+                continue
+            d = json.loads(r["data"])
+            todo = [row for row in d["rows"] if row["status"] in ("fill", "change")]
+            bad = [f for f in d["flags"] if f["level"] in ("warn", "error")]
+            if not todo and not bad:
+                continue
+            out.append({"id": r["item_id"], "title": r["title"], "subtitle": r["subtitle"], "cover": r["cover_local"] and f"/media/covers/{r['cover_local']}" or r["cover_url"],
+                        "confidence": r["confidence"], "changes": len([t for t in todo if t["status"] == "change"]), "fills": len([t for t in todo if t["status"] == "fill"]),
+                        "flags": bad[:3], "default": {t["key"]: t["proposed"] for t in todo if t["checked"]}})
+    out.sort(key=lambda i: (-(i["changes"] > 0), i["confidence"] or 0))
+    return {"items": out[:400]}
 
 
 # ---- propositions d'images trouvées sur internet pour une fiche (on choisit d'un clic)

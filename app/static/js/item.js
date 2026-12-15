@@ -1,5 +1,6 @@
 // Fiche objet + formulaire (champs adaptés à chaque type d'objet)
 import { spineHTML, tintSpines } from "./spines.js";
+import { analyseSheet } from "./quality.js";
 import { $, $$, S, api, esc, eur, toast, sheet, closeSheet, ic, cat, condsFor, condLabel, condClass, complLabel, statusLabel, coverSrc, coefFor,
   pickerHTML, bindPicker, chartSVG, linksHTML, quickLinks, searchQueryFor, trioHTML, shapeFor, tilt, shrink, lightbox, round2, view, caseOf, volLabel } from "./core.js";
 
@@ -131,11 +132,11 @@ export async function viewItem(id) {
   v.innerHTML = `
     <div class="hero"><div class="blur" style="background-image:url('${esc(x.backdrop || src)}')"></div>
       <div class="in"><div class="cover3d"><div class="cv ${shape} ${["box", "card"].includes(shape) ? "contain" : ""} ${c === "film" ? caseOf(it.platform)?.cls || "" : ""}" data-label="${c === "film" ? esc(caseOf(it.platform)?.label || "") : ""}" id="cv">${src ? `<img src="${esc(src)}">` : cat(c).icon}<div class="shine"></div></div></div>
-        <div><span class="back" onclick="history.length > 1 ? history.back() : (location.hash='#/biblio')">${ic("back", 'style="width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2"')} Retour</span><button class="btn sm fix-top" id="b-fix2" type="button">🔎 Pas le bon titre / la bonne image ? Corriger</button>
+        <div><span class="back" onclick="history.length > 1 ? history.back() : (location.hash='#/biblio')">${ic("back", 'style="width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2"')} Retour</span><button class="btn sm fix-top" id="b-fix2" type="button">🔎 Pas le bon titre / la bonne image ? Corriger</button>${["livre", "manga", "bd", "livre_enfant", "livre_bebe"].includes(c) ? ` <button class="btn sm fix-top" id="b-an" type="button">🔄 Réanalyser${x.verified ? " (✔ vérifiée)" : ""}</button>` : ""}
           <h1>${esc(it.title)}${volLabel(it.title, it.volume) ? ` <span class="muted" style="font-weight:400">${esc(volLabel(it.title, it.volume))}</span>` : ""}</h1>
           <div class="by">${esc([it.subtitle, it.platform, it.publisher, it.year].filter(Boolean).join(" · "))}</div>
           <div class="badges">${it.condition ? `<span class="badge ${condClass(it.condition)}">${esc(condLabel(it.condition))}</span>` : ""}${it.completeness ? `<span class="badge">${esc(complLabel(it.completeness))}</span>` : ""}
-            ${it.quantity > 1 ? `<span class="badge">×${it.quantity}</span>` : ""}${it.grading ? `<span class="badge sky">${esc(it.grading)}</span>` : ""}${it.status !== "owned" ? `<span class="badge sky">${esc(statusLabel(it.status))}</span>` : ""}</div></div></div></div>
+            ${x.verified ? `<span class="badge ok" title="Fiche vérifiée le ${esc(x.verified.at || "")} : plus modifiée automatiquement">✔ Vérifiée</span>` : ""}${(x.ratings || []).map((r) => `<span class="badge" title="${esc(r.source)}">★ ${(r.scale === 5 ? r.value : r.scale === 100 ? r.value / 20 : r.value / 2).toFixed(1)}/5</span>`).join("")}${it.quantity > 1 ? `<span class="badge">×${it.quantity}</span>` : ""}${it.grading ? `<span class="badge sky">${esc(it.grading)}</span>` : ""}${it.status !== "owned" ? `<span class="badge sky">${esc(statusLabel(it.status))}</span>` : ""}</div></div></div></div>
     <div class="detail"><div>
       ${x.summary ? `<div class="panel"><h3>Résumé</h3><div class="resume clamp" onclick="this.classList.toggle('clamp')">${esc(x.summary)}</div>${x.genres ? `<div class="row" style="margin-top:12px">${x.genres.split(/,\s*/).slice(0, 8).map((g) => `<span class="badge">${esc(g)}</span>`).join("")}</div>` : ""}</div>` : ""}
       ${!src ? `<div class="panel"><h3>🖼 Choisir une image</h3><div id="img-box"></div></div>` : ""}
@@ -174,6 +175,7 @@ export async function viewItem(id) {
   $("#b-edit").onclick = () => editSheet(it, reload);
   $("#b-fix").onclick = () => fixSheet(it, reload);
   $("#b-fix2").onclick = () => fixSheet(it, reload);
+  if ($("#b-an")) $("#b-an").onclick = () => analyseSheet(it, reload);
   if ($("#img-box")) loadImageChoices($("#img-box"), it, reload);
   const bs = $("#b-sold"); if (bs) bs.onclick = () => {
     const sh = sheet(`<h2>Marquer comme vendu</h2><div class="field"><label>Prix de vente (€)</label><input class="input" id="sp" inputmode="decimal" value="${esc(it.estimated_value ?? "")}"></div>

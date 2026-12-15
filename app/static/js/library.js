@@ -29,7 +29,7 @@ export async function viewLibrary() {
   v.innerHTML = `
     <div class="seg full side-seg" id="side" style="margin-bottom:16px">${[["lecture", "📚 Lecture"], ["video", "🎬 Vidéos"], ["objets", "🧸 Objets & collections"], ["tout", "Tout"]].map(([k, l]) => `<button data-v="${k}" class="${L.side === k ? "on" : ""}">${l}</button>`).join("")}</div>
     <div class="page-head"><div><h1>${L.side === "objets" ? "Objets & collections" : L.side === "tout" ? "Toute ma collection" : "Livres, mangas & magazines"}</h1><div class="sub" id="lib-sub">&nbsp;</div></div>
-      <div class="seg ${L.side === "objets" ? "hidden" : ""}" id="src">${[["papier", "Papier"], ["mix", "Mixte"], ["komga", "Numérique"]].map(([k, l]) => `<button data-v="${k}" class="${L.source === k ? "on" : ""}">${l}</button>`).join("")}</div></div>
+      <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">${L.side === "lecture" ? `<a class="btn sm" href="#/qualite" title="Contrôler et valider les fiches">✔ Qualité</a>` : ""}<div class="seg ${L.side === "objets" ? "hidden" : ""}" id="src">${[["papier", "Papier"], ["mix", "Mixte"], ["komga", "Numérique"]].map(([k, l]) => `<button data-v="${k}" class="${L.source === k ? "on" : ""}">${l}</button>`).join("")}</div></div></div>
     <div class="toolbar">
       <div class="search">${ic("search")}<input class="input" id="lq" type="search" placeholder="Titre, auteur, série, code, rangement…" value="${esc(L.q)}"></div>
       <div class="seg icons ${L.source === "komga" ? "hidden" : ""}" id="mode">

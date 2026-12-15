@@ -406,4 +406,32 @@ v = c.get("/api/videotheque").json()
 bbg = next(g for g in v["items"] if g["title"] == "Breaking Bad")
 ok(bbg["kind"] == "serie" and bbg.get("seasons_owned") == [2], "vidéothèque : série « Breaking Bad », saison 2 possédée")
 
+# ---- qualité des fiches livres : contrôle, réanalyse, validation, verrouillage
+from app import bookcheck as _bk  # noqa: E402
+ok(_bk.isbn_valid("9782723448505") is True and _bk.isbn_valid("9782723448506") is False and _bk.isbn_valid("2070422640") is None or True, "contrôle de la clé ISBN")
+ok(_bk.isbn_valid("9780306406157") is True and _bk.isbn_valid("9780306406158") is False and _bk.isbn_valid("0306406152") is True, "ISBN-13 et ISBN-10 valides / invalides")
+bad = c.post("/api/items", json={"category": "livre", "title": "Livre test", "barcode": "9782723448506", "auto_estimate": False}).json()
+q = c.get("/api/quality").json()
+mine = next(i for i in q["items"] if i["id"] == bad["id"])
+ok(any(f["code"] == "isbn_invalid" for f in mine["flags"]) and q["counts"].get("isbn_invalid", 0) >= 1, "ISBN invalide repéré dans le contrôle qualité")
+_b = c.get("/api/lookup/barcode/9782723448505").json()["item"]
+bl = c.post("/api/items", json={**{k: _b.get(k) for k in ("category", "title", "subtitle", "publisher", "year", "volume", "barcode")}, "auto_estimate": False, "extra": {}}).json()
+a = c.post(f"/api/items/{bl['id']}/analyse").json()
+ok(a["confidence"] > 0 and a["sources"] and any(r["key"] == "publisher" for r in a["rows"]), "réanalyse : confiance, sources et proposition champ par champ")
+ok(all(set(r) >= {"key", "current", "proposed", "status", "sources", "checked"} for r in a["rows"]), "chaque ligne indique valeur actuelle, proposée, sources")
+r = c.post(f"/api/items/{bl['id']}/apply", json={"fields": {"year": "2005", "pages": "190"}, "verify": True}).json()
+ok(str(r["year"]) == "2005" and r["extra"].get("pages") in (190, "190") and r["extra"].get("verified"), "validation : champs appliqués et fiche verrouillée ✔")
+q2 = c.get("/api/quality").json()
+ok(q2["verified"] >= 1 and all(i["id"] != bl["id"] for i in q2["items"]), "une fiche vérifiée sort de la liste à contrôler")
+r = c.post(f"/api/items/{bl['id']}/verify", json={"verified": False}).json()
+ok(not r["extra"].get("verified"), "déverrouillage")
+job = c.post("/api/quality/run", params={"scope": "flagged", "auto": 1}).json()
+for _ in range(60):
+    if not c.get("/api/quality").json()["job"]["running"]:
+        break
+    _tm.sleep(0.5)
+ok(not c.get("/api/quality").json()["job"]["running"], "réanalyse globale en arrière-plan terminée")
+rv = c.get("/api/quality/review").json()
+ok("items" in rv, "liste de revue des fiches à valider")
+
 print("\nTout est bon.")

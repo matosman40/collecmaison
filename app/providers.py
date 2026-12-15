@@ -163,7 +163,23 @@ async def _google(c, isbns):
                     "cover_url": (v.get("imageLinks") or {}).get("thumbnail", "").replace("http://", "https://"),
                     "_subjects": " ".join(v.get("categories", [])), "source": "googlebooks",
                     "extra": {"summary": re.sub(r"<[^>]+>", "", v.get("description", "")), "pages": v.get("pageCount") or "",
-                              "genres": ", ".join(v.get("categories", []))}}
+                              "genres": ", ".join(v.get("categories", [])), "language": {"fr": "Français", "en": "Anglais", "ja": "Japonais"}.get(v.get("language", ""), ""),
+                              "g_rating": v.get("averageRating") or "", "g_rating_count": v.get("ratingsCount") or ""}}
+    return None
+
+
+async def ol_rating(c, isbn: str):
+    """Note moyenne (sur 5) des lecteurs d'Open Library pour l'œuvre de cet ISBN : gratuit, sans clé."""
+    try:
+        r = await c.get(f"https://openlibrary.org/isbn/{isbn}.json", timeout=12)
+        w = ((r.json().get("works") or [{}])[0]).get("key", "") if r.status_code == 200 else ""
+        if not w:
+            return None
+        s = (await c.get(f"https://openlibrary.org{w}/ratings.json", timeout=12)).json().get("summary") or {}
+        if s.get("average") and s.get("count"):
+            return {"value": round(float(s["average"]), 2), "scale": 5, "count": s["count"], "source": "Open Library"}
+    except Exception:
+        pass
     return None
 
 
@@ -411,7 +427,8 @@ async def gather_fast(coros, grace=1.5, hard=7.0):
     return out
 
 
-async def books_by_isbn(c, isbn):
+async def book_candidates(c, isbn):
+    """Les fiches de chaque source pour cet ISBN (liste) et l'état de chaque source (dict)."""
     isbn13, isbn10 = isbn_variants(isbn)
     isbns = [isbn13, isbn10]
     names = ("Open Library", "Open Library (recherche)", "Google Books", "BnF", "SUDOC", "Inventaire")
@@ -420,7 +437,13 @@ async def books_by_isbn(c, isbn):
     for n, r in zip(names, results):
         diag[n] = "trouvé" if isinstance(r, dict) else ("rien" if r is None else f"erreur ({type(r).__name__})")
     LAST_DIAG[isbn13] = diag
-    found = [r for r in results if isinstance(r, dict) and r.get("title")]
+    return [r for r in results if isinstance(r, dict) and r.get("title")], diag
+
+
+async def books_by_isbn(c, isbn):
+    isbn13, isbn10 = isbn_variants(isbn)
+    found, diag = await book_candidates(c, isbn)
+    results = found
     if not found:
         return None
     # le titre et l'auteur de la 1re source fiable, le reste complété par les autres
@@ -437,6 +460,16 @@ async def books_by_isbn(c, isbn):
             elif v and not res.get(k):
                 res[k] = v
         res["_subjects"] = f"{res.get('_subjects', '')} {other.get('_subjects', '')}"
+    from . import bookcheck as _bk
+    votes = _bk.consensus(found)  # vote pondéré : l'éditeur, l'auteur, l'année… confirmés par plusieurs sources l'emportent
+    for k in ("subtitle", "publisher", "year"):
+        if votes.get(k) and (votes[k]["agree"] >= 2 or not res.get(k)):
+            res[k] = votes[k]["value"]
+    if votes.get("pages") and votes["pages"]["agree"] >= 2:
+        res["extra"]["pages"] = votes["pages"]["value"]
+    if votes.get("title") and votes["title"]["agree"] >= 2 and votes["title"]["sources"][0] != found[0]["source"]:
+        res["title"] = next((f["title"] for f in found if f["source"] == votes["title"]["sources"][0]), res["title"])
+    res["confidence"] = _bk.confidence(votes, len(found), _bk.isbn_valid(isbn13))
     big = await _cover_for(c, isbn13, isbn10)
     if big:
         res["cover_url"] = big

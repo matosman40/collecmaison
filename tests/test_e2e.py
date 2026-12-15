@@ -85,6 +85,19 @@ def handler(req: httpx.Request):
         return httpx.Response(200, headers={"content-type": "text/html"}, text='<html><head><meta property="og:image" content="https://boutique.test/img.jpg">'
             '<script type="application/ld+json">{"@context":"https://schema.org","@type":"Product","name":"Bougie parfumée Vanille Bourbon 180 g","brand":{"@type":"Brand","name":"Maison Lumière"},'
             '"image":["https://boutique.test/bougie.jpg"],"description":"Bougie en cire de soja, mèche coton, 45 h de combustion.","color":"Ivoire","material":"Cire de soja","weight":{"@type":"QuantitativeValue","value":"180","unitText":"g"},"offers":{"@type":"Offer","price":"24.90","priceCurrency":"EUR"}}</script></head></html>')
+    # ---- séries : TVMaze + saisons iTunes
+    if "api.tvmaze.com/search/shows" in u:
+        return httpx.Response(200, json=[{"score": 1, "show": {"id": 169, "name": "Breaking Bad", "premiered": "2008-01-20"}},
+                                         {"score": .4, "show": {"id": 999, "name": "Breaking Bad: El Camino", "premiered": "2019-10-11"}}])
+    if "api.tvmaze.com/shows/169" in u:
+        return httpx.Response(200, json={"id": 169, "name": "Breaking Bad", "premiered": "2008-01-20", "ended": "2013-09-29", "status": "Ended", "genres": ["Drama", "Crime"],
+                                         "rating": {"average": 9.2}, "network": {"name": "AMC"}, "externals": {"imdb": "tt0903747"}, "language": "English",
+                                         "image": {"original": "https://tv.test/bb-show.jpg"}, "summary": "<p>Un prof de chimie <b>devient</b> baron de la drogue.</p>",
+                                         "_embedded": {"seasons": [{"number": 1, "episodeOrder": 7, "image": {"original": "https://tv.test/bb-s1.jpg"}},
+                                                                   {"number": 2, "episodeOrder": 13, "image": {"original": "https://tv.test/bb-s2.jpg"}}],
+                                                       "cast": [{"person": {"name": "Bryan Cranston"}}]}})
+    if "itunes.apple.com/search" in u and "tvSeason" in u:
+        return httpx.Response(200, json={"results": [{"collectionName": "Breaking Bad, Saison 2", "releaseDate": "2009-03-08T08:00:00Z", "artworkUrl100": "https://is1.mzstatic.com/s2/100x100bb.jpg"}]})
     # ---- iTunes Store (affiches de films sans clé)
     if "itunes.apple.com/search" in u:
         term = httpx.QueryParams(req.url.query).get("term", "")
@@ -358,5 +371,39 @@ x = fx.get("extra") or {}
 ok(x.get("imdb_rating") == "8.7" and x.get("rt_rating") == "73%" and x.get("metascore") == "74" and "Science-fiction" in x.get("genres", ""), "notes IMDb / RT / Metacritic + genres FR")
 im = c.get(f"/api/items/{f['id']}/images").json()
 ok("images" in im, "propositions d'images")
+
+# ---- séries : DVD « Saison 1 » rejoint la série Plex ; un film homonyme reste à part ; notes OMDb en arrière-plan
+c.post("/api/items", json={"category": "film", "title": "The Office - Saison 1", "platform": "DVD", "condition": "bon", "auto_estimate": False})
+c.post("/api/items", json={"category": "film", "title": "The Office", "year": "1990", "platform": "Blu-ray", "condition": "bon", "auto_estimate": False})
+c.put("/api/settings", json={"values": {"OMDB_API_KEY": "k"}})
+c.get("/api/videotheque")
+for _ in range(40):
+    v = c.get("/api/videotheque").json()
+    if not v["ratings"]["pending"]:
+        break
+    _tm.sleep(0.3)
+off = [g for g in v["items"] if g["title"] == "The Office"]
+ok(any(g["kind"] == "serie" and g["plex"] and g["physical"] for g in off), "DVD « Saison 1 » rejoint la série Plex")
+ok(any(g["kind"] == "film" and not g["plex"] for g in off), "un film homonyme reste séparé de la série")
+inc = next(g for g in v["items"] if g["title"] == "Inception")
+ok(inc.get("imdb") == "8.7" and inc.get("rt") == "73%" and inc.get("meta") == "74" and inc.get("actors") is not None, "notes OMDb récupérées pour la vidéothèque")
+ok(v["ratings"]["configured"] and not v["ratings"]["error"], "état des notes exposé")
+
+# ---- séries : bonne affiche (celle de la saison), infos recoupées, confiance
+sb = c.post("/api/items", json={"category": "film", "title": "Breaking Bad - Saison 2 - Coffret DVD", "platform": "DVD", "condition": "bon", "auto_estimate": False}).json()
+for _ in range(50):
+    sx = c.get(f"/api/items/{sb['id']}").json()
+    if (sx.get("extra") or {}).get("imdb_rating"):
+        break
+    _tm.sleep(0.2)
+xs = sx.get("extra") or {}
+ok(xs.get("media_type") == "tv" and xs.get("imdb_id") == "tt0903747" and xs.get("network") == "AMC" and "baron" in xs.get("summary", ""), "série reconnue : TVMaze (chaîne, résumé, IMDb)")
+ok(float(xs.get("match_confidence", 0)) >= 0.9, "confiance d'identification élevée")
+ok("bb-s2" in (sx.get("cover_url") or "") or "s2/600x900bb" in (sx.get("cover_url") or "") or "bb-s2" in (sx.get("cover_local") or "x"), "affiche de la saison 2 (pas celle de la série)")
+res = c.get("/api/lookup/text", params={"q": "Breaking Bad", "category": "film"}).json()
+ok(any(r.get("source") == "tvmaze" and r["title"] == "Breaking Bad" for r in (res if isinstance(res, list) else res.get("results", []))), "« Corriger » propose les séries TVMaze")
+v = c.get("/api/videotheque").json()
+bbg = next(g for g in v["items"] if g["title"] == "Breaking Bad")
+ok(bbg["kind"] == "serie" and bbg.get("seasons_owned") == [2], "vidéothèque : série « Breaking Bad », saison 2 possédée")
 
 print("\nTout est bon.")

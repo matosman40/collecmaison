@@ -158,8 +158,10 @@ export async function viewSerie(source, a, b) {
         ${d.physical_count ? `<button class="btn ghost" id="s-cov">🖼 Jaquettes</button>` : ""}
         ${k?.url ? `<a class="btn ghost" href="${esc(k.url)}" target="_blank" rel="noopener">Komga ↗</a>` : ""}</div>
       ${d.summary ? `<p class="sx-summary clamp" onclick="this.classList.toggle('clamp')">${esc(d.summary)}</p>` : ""}
-      <div class="sx-tabs">${tabs.map(([key, l, n]) => `<button data-t="${key}" class="${sx.tab === key ? "on" : ""}">${l}<span>${n}</span></button>`).join("")}</div>
+      ${missing.length && sx.tab !== "missing" ? `<button class="sx-alert" id="s-alert"><b>⚠ ${plural(missing.length, "tome")} manquant${missing.length > 1 ? "s" : ""}</b><span>${esc(d.missing_ranges || "")}</span><em>Voir →</em></button>` : ""}
+      <div class="sx-tabs">${tabs.map(([key, l, n]) => `<button data-t="${key}" class="${sx.tab === key ? "on" : ""} ${key === "missing" && n ? "sx-tab-miss" : ""}">${l}<span>${n}</span></button>`).join("")}</div>
       <div class="sx-body">${body}</div>`;
+    const al = $("#s-alert", v); if (al) al.onclick = () => { sx.tab = "missing"; draw(); };
     $$(".sx-tabs button", v).forEach((bt) => (bt.onclick = () => { sx.tab = bt.dataset.t; draw(); }));
     $$(".sx-pager button", v).forEach((bt) => (bt.onclick = () => { sx.page = +bt.dataset.p; draw(); }));
     $$(".sx-tome", v).forEach((el) => (el.onclick = () => { const t = d.tomes.find((x) => x.number === el.dataset.n) || { number: el.dataset.n, physical: [], komga: null }; tomeSheet(d, t); }));

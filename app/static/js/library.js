@@ -178,12 +178,13 @@ export function bookHTML(g, i = 0) {
   if (g.digital_only) {}
   else if (series) tags.push(`<span class="tag paper">📖 ${g.count}${g.total ? `/${g.total}` : g.komga && !chap ? `/${Math.max(g.komga.books, g.count)}` : ""}</span>`);
   else if (g.qty > 1) tags.push(`<span class="tag paper">×${g.qty}</span>`);
+  if (!g.digital_only && g.missing && !chap) tags.push(`<span class="tag miss" title="${g.missing} tome${g.missing > 1 ? "s" : ""} manquant${g.missing > 1 ? "s" : ""}">⚠ ${g.missing} manq.</span>`);
   if (g.komga && !g.digital_only) tags.push(`<span class="tag digital">💾 ${g.komga.books}${chap ? " ch." : ""}</span>`);
   const sub = g.digital_only ? "Numérique" : series ? (g.volumes?.length ? `T.${g.volumes[0]}${g.volumes.length > 1 ? ` → ${g.volumes[g.volumes.length - 1]}` : ""}` : g.subtitle) : (g.subtitle || "");
   const prog = g.komga && g.komga.books ? (g.komga.read / g.komga.books) * 100 : 0;
   return `<div class="book ${shapeFor(g.category)}" data-key="${esc(g.key)}" data-cat="${g.category}" style="--i:${Math.min(i, 40)};animation:rise .4s var(--ease) ${Math.min(i, 14) * 30}ms both">
     ${series && g.count > 1 ? `<div class="stack b"></div><div class="stack a"></div>` : ""}
-    <div class="bc ${g.category === "film" ? caseOf(g.platform)?.cls || "" : ""}" data-label="${g.category === "film" ? esc(caseOf(g.platform)?.label || "") : ""}">${imgOr(g.cover, g.title, "", series ? "" : g.subtitle || "")}${tags.length ? `<div class="tags">${tags.join("")}</div>` : ""}${prog ? `<div class="pg"><i style="width:${prog}%"></i></div>` : ""}</div>
+    <div class="bc ${g.missing && !chap && !g.digital_only ? "has-miss" : ""} ${g.category === "film" ? caseOf(g.platform)?.cls || "" : ""}" data-label="${g.category === "film" ? esc(caseOf(g.platform)?.label || "") : ""}">${imgOr(g.cover, g.title, "", series ? "" : g.subtitle || "")}${tags.length ? `<div class="tags">${tags.join("")}</div>` : ""}${prog ? `<div class="pg"><i style="width:${prog}%"></i></div>` : ""}</div>
     <div class="cap">${esc(g.title)}<span>${esc(sub) || "&nbsp;"}</span></div></div>`;
 }
 

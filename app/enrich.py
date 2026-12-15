@@ -4,6 +4,7 @@ import html
 import re
 import xml.etree.ElementTree as ET
 
+from . import series
 from .config import get as cfg
 from .providers import client, clean_title, gbooks, itunes_movie, omdb, genres_fr, manga_info, series_name, _sudoc, isbn_variants
 
@@ -122,6 +123,13 @@ async def _music(c, it):
 
 
 async def _film(c, it):
+    ex0 = it.get("extra") or {}
+    if series.is_series(it.get("title", ""), ex0):  # séries : identification recoupée (TVMaze, TMDB, iTunes), affiche de la bonne saison
+        r = await series.identify(c, it.get("title", ""), it.get("year", ""), ex0.get("imdb_id", ""), ex0.get("tmdb_id", ""), ex0.get("season"))
+        if r:
+            out = {"cover_url": r.get("cover_url", ""), "year": r.get("year", ""), "subtitle": r.get("creators") or r.get("network", "")}
+            extra = series.to_extra(r)
+            return await _film_notes(c, it, out, extra, "serie")
     out, extra = await _film_tmdb(c, it)
     if not out.get("cover_url") or not extra.get("summary"):  # sans clé TMDB (ou rien trouvé) : iTunes Store, gratuit
         try:
@@ -136,11 +144,16 @@ async def _film(c, it):
                         extra[k] = v
         except Exception:
             pass
+    return await _film_notes(c, it, out, extra, "film")
+
+
+async def _film_notes(c, it, out, extra, kind):
     try:  # notes IMDb / Metacritic / Rotten Tomatoes + genres
-        o = await omdb(c, it.get("title", ""), out.get("year") or it.get("year", ""), extra.get("imdb_id") or (it.get("extra") or {}).get("imdb_id", ""))
-        if o:
-            for k in ("imdb_id", "imdb_rating", "imdb_votes", "metascore", "rt_rating", "rated", "awards"):
-                if o.get(k):
+        o = await omdb(c, series.parse(it.get("title", ""))["name"] if kind == "serie" else it.get("title", ""), out.get("year") or it.get("year", ""), extra.get("imdb_id") or (it.get("extra") or {}).get("imdb_id", ""),
+                       kind)
+        if o and not o.get("_error"):
+            for k in ("imdb_id", "imdb_rating", "imdb_votes", "metascore", "rt_rating", "rated", "awards", "writer", "country", "language"):
+                if o.get(k) and not (k in ("imdb_id", "language") and extra.get(k)):  # un identifiant déjà recoupé ne se remplace pas
                     extra[k] = o[k]
             if o.get("genres_en"):
                 extra["genres"] = ", ".join(dict.fromkeys([g for g in (extra.get("genres") or "").split(", ") if g] + genres_fr(o["genres_en"]).split(", ")))
@@ -166,7 +179,7 @@ async def _film_tmdb(c, it):
         return out, extra
     try:
         tid = (it.get("extra") or {}).get("tmdb_id")
-        kind = "movie"
+        kind = "tv" if (it.get("extra") or {}).get("media_type") == "tv" else "movie"
         if not tid:
             r = await c.get("https://api.themoviedb.org/3/search/multi", params={"api_key": key, "query": clean_title(it["title"]), "language": "fr-FR"})
             res = [x for x in r.json().get("results") or [] if x.get("media_type") in ("movie", "tv")]
@@ -176,6 +189,7 @@ async def _film_tmdb(c, it):
         r = await c.get(f"https://api.themoviedb.org/3/{kind}/{tid}", params={"api_key": key, "language": "fr-FR", "append_to_response": "credits,external_ids"})
         d = r.json()
         extra["tmdb_id"] = tid
+        extra["media_type"] = kind
         if (d.get("external_ids") or {}).get("imdb_id") or d.get("imdb_id"):
             extra["imdb_id"] = d.get("imdb_id") or d["external_ids"]["imdb_id"]
         if d.get("vote_average"):
@@ -309,6 +323,6 @@ async def enrich(it: dict, force_cover=False):
         elif not it.get(k):
             upd[k] = v
     for k, v in ext.items():
-        if v not in (None, "") and not extra.get(k):
+        if v not in (None, "") and (not extra.get(k) or k in ("match_confidence", "match_source", "season", "media_type", "kind")):
             extra[k] = v
     return upd, extra

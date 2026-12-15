@@ -612,33 +612,54 @@ def genres_fr(txt: str) -> str:
     return ", ".join(dict.fromkeys(GENRES_FR.get(p, p) for p in parts))
 
 
-async def omdb(c, title: str = "", year: str = "", imdb_id: str = ""):
-    """Notes IMDb / Metacritic / Rotten Tomatoes (OMDb, clé gratuite)."""
+OMDB_STATE = {"error": ""}
+
+
+async def omdb(c, title: str = "", year: str = "", imdb_id: str = "", kind: str = ""):
+    """Notes IMDb / Metacritic / Rotten Tomatoes (OMDb, clé gratuite). kind : film | serie (aide à départager les homonymes)."""
     key = (cfg("OMDB_API_KEY") or "").strip()
     if not key:
         return None
-    params = {"apikey": key}
+    base = {"apikey": key, "plot": "short"}
+    tries = []
     if imdb_id:
-        params["i"] = imdb_id
-    else:
-        params["t"] = clean_title(re.sub(r"(?i)\b(version longue|édition longue|extended)\b", "", title or ""))
+        tries.append({**base, "i": imdb_id})
+    t = clean_title(re.sub(r"(?i)\b(version longue|édition longue|extended|saison \d+|season \d+|intégrale|integrale|coffret)\b", "", title or ""))
+    if t:
+        tp = {"movie": "movie", "film": "movie", "serie": "series"}.get(kind, "")
         if year:
-            params["y"] = str(year)
-    try:
-        d = (await c.get("https://www.omdbapi.com/", params=params, timeout=12)).json()
-        if d.get("Response") != "True" and year and not imdb_id:
-            params.pop("y", None)
-            d = (await c.get("https://www.omdbapi.com/", params=params, timeout=12)).json()
-    except Exception:
-        return None
+            tries.append({**base, "t": t, "y": str(year), **({"type": tp} if tp else {})})
+        tries.append({**base, "t": t, **({"type": tp} if tp else {})})
+        if tp:
+            tries.append({**base, "t": t})
+    d = {}
+    for params in tries:
+        try:
+            r = await c.get("https://www.omdbapi.com/", params=params, timeout=12)
+            d = r.json()
+        except Exception:
+            return None
+        if d.get("Response") == "True":
+            OMDB_STATE["error"] = ""
+            # garde-fou : une recherche par titre ne doit pas ramener une autre œuvre (titre sans rapport, film pour une série…)
+            if "i" not in params and d.get("Title") and _simil(t, d["Title"]) < 0.34 and _simil(title or "", d["Title"]) < 0.34:
+                d = {}
+                continue
+            break
+        err = str(d.get("Error") or "")
+        if "API key" in err or "limit" in err.lower():
+            OMDB_STATE["error"] = "clé OMDb refusée" if "API key" in err else "limite quotidienne OMDb atteinte (1 000/jour)"
+            return {"_error": OMDB_STATE["error"]}
     if d.get("Response") != "True":
         return None
     rt = next((r["Value"] for r in d.get("Ratings") or [] if r.get("Source") == "Rotten Tomatoes"), "")
     na = lambda v: "" if v in (None, "N/A") else v
     return {"imdb_id": na(d.get("imdbID")), "imdb_rating": na(d.get("imdbRating")), "imdb_votes": na(d.get("imdbVotes")),
             "metascore": na(d.get("Metascore")), "rt_rating": rt, "genres_en": na(d.get("Genre")), "rated": na(d.get("Rated")),
-            "director": na(d.get("Director")), "actors": na(d.get("Actors")), "runtime": re.sub(r"\D", "", na(d.get("Runtime")) or ""),
-            "plot_en": na(d.get("Plot")), "awards": na(d.get("Awards")), "year": (na(d.get("Year")) or "")[:4], "type": na(d.get("Type"))}
+            "director": na(d.get("Director")), "actors": na(d.get("Actors")), "runtime": re.sub(r"\D", "", (na(d.get("Runtime")) or "").split(" ")[0]),
+            "plot_en": na(d.get("Plot")), "awards": na(d.get("Awards")), "year": (na(d.get("Year")) or "")[:4], "type": na(d.get("Type")),
+            "writer": na(d.get("Writer")), "country": na(d.get("Country")), "language": na(d.get("Language")), "seasons": na(d.get("totalSeasons")),
+            "released": na(d.get("Released")), "poster": na(d.get("Poster")), "title": na(d.get("Title"))}
 
 
 async def films_by_text(c, q):
@@ -1215,7 +1236,9 @@ async def search_text(q: str, category: str = ""):
         if category in ("", "cd", "vinyle"):
             tasks.append(music_by_text(c, q))
         if category in ("", "film"):
+            from . import series as _sr
             tasks.append(films_by_text(c, q) if cfg("TMDB_API_KEY") else itunes_movies(c, q))
+            tasks.append(_sr.search(c, q))
         if category not in ("", "livre", "manga", "bd", "livre_enfant", "livre_bebe", "magazine", "cd", "vinyle", "film"):
             tasks.append(objects_by_text(c, q))
         results = await asyncio.gather(*tasks)

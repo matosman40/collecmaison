@@ -17,7 +17,7 @@ export async function viewVideo() {
     <div class="chips ${side() === "virtuelle" ? "" : "hidden"}" id="vsrc">${[["virtuelle", "Plex + achats"], ["plex", "▶ Plex"], ["numerique", "☁ Achats en ligne"]].map(([k, l]) => `<span class="chip ${st.source === k ? "on" : ""}" data-v="${k}">${l}<span class="n" data-n="${k}"></span></span>`).join("")}</div>
     <div class="row" style="gap:8px;margin-bottom:14px;flex-wrap:wrap">
       <input class="input" id="vq" placeholder="Rechercher un film, une série…" value="${esc(st.q)}" style="flex:1;min-width:180px">
-      <div class="chips" id="vkind" style="margin:0;padding:0">${[["", "Films & séries"], ["film", "Films"], ["serie", "Séries"]].map(([k, l]) => `<span class="chip ${st.kind === k ? "on" : ""}" data-v="${k}">${l}</span>`).join("")}</div>
+      <div class="chips" id="vkind" style="margin:0;padding:0">${[["", "Tout"], ["film", "🎬 Films"], ["serie", "📺 Séries"]].map(([k, l]) => `<span class="chip ${st.kind === k ? "on" : ""}" data-v="${k}">${l}<span class="n" data-k="${k}" style="opacity:.65;margin-left:5px"></span></span>`).join("")}</div>
       <button class="btn sm" id="v-rf" title="Relire Plex">↻</button></div>
     <div class="vfilters">
       <label>Trier <select class="input" id="vs-sort">${[["title", "Titre A → Z"], ["added", "Ajoutés récemment"], ["year", "Année (récent)"], ["year_asc", "Année (ancien)"], ["imdb", "Note IMDb"], ["rt", "Rotten Tomatoes"], ["meta", "Metacritic"], ["duration", "Durée"]].map(([k, l]) => `<option value="${k}" ${st.sort === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
@@ -43,14 +43,22 @@ export async function viewVideo() {
 async function load(refresh = false) {
   $("#vgrid").innerHTML = `<div class="spinner"></div>`;
   try {
-    const all = await api(`/api/videotheque?source=mix${refresh ? "&refresh=1" : ""}`);
+    const all = await api(`/api/videotheque?source=mix${refresh ? "&refresh=2" : ""}`);
     data = all;
     const c = all.counts;
     const virt = all.items.filter((g) => g.plex || g.digital.length).length;
     const genres = [...new Set(all.items.flatMap((g) => g.genres || []))].filter(Boolean).sort((a, b) => a.localeCompare(b, "fr"));
     const gs = $("#vs-genre"); if (gs) gs.innerHTML = `<option value="">Tous</option>${genres.map((x) => `<option ${st.genre === x ? "selected" : ""}>${esc(x)}</option>`).join("")}`;
     const n = { mix: c.total, physique: c.physical, plex: c.plex, numerique: c.digital, virtuelle: virt };
+    const nk = { "": all.items.length, film: all.items.filter((g) => g.kind !== "serie").length, serie: all.items.filter((g) => g.kind === "serie").length };
+    $$("#vkind [data-k]").forEach((e) => (e.textContent = nk[e.dataset.k]));
     $$("#vsrc [data-n]").forEach((e) => (e.textContent = n[e.dataset.n] ?? ""));
+    const R = all.ratings || {};
+    if (R.error && !load.errShown) { load.errShown = true; toast(`⚠ Notes : ${R.error}`); }
+    if (R.pending) { clearTimeout(load.t2); load.t2 = setTimeout(() => { if (location.hash.startsWith("#/video")) load(); }, 6000); }
+    $("#vnotes")?.remove();
+    if (R.configured && R.pending) $("#vsub").insertAdjacentHTML("afterend", `<div id="vnotes" class="vnotes"><i class="spinner sm"></i> Récupération des notes et infos : ${R.pending} titre${R.pending > 1 ? "s" : ""} restant${R.pending > 1 ? "s" : ""}…</div>`);
+    if (!R.configured) $("#vsub").insertAdjacentHTML("afterend", `<div id="vnotes" class="vnotes">⭐ Pour afficher les notes IMDb / Rotten Tomatoes / Metacritic : clé OMDb gratuite dans <a href="#/reglages">Réglages → Métadonnées</a>.</div>`);
     if (refresh) toast(all.plex.configured ? `Plex relu : ${all.plex.count} titres` : "Plex n'est pas configuré (Réglages)");
     draw();
     if (all.posters_pending) {  // affiches recherchées en arrière-plan : on rafraîchit quand elles arrivent
@@ -116,10 +124,21 @@ function badges(g) {
   return b.join("");
 }
 
+const seasonsOf = (g) => +(g.plex?.seasons || 0);
+// saisons de la série vue par Plex par rapport au total connu (OMDb) : de quoi repérer ce qui manque
+const missSeasons = (g) => (g.kind === "serie" && g.plex && +g.seasons_total > seasonsOf(g) ? +g.seasons_total - seasonsOf(g) : 0);
+
 function draw() {
   const list = filtered();
   const P = data.plex;
   $("#vsub").textContent = `${data.counts.total} titres · ${data.counts.physical} en DVD/Blu-ray · ${data.counts.digital} achetés en ligne · ${P.configured ? `${data.counts.plex} dans Plex` : "Plex non relié"}${data.counts.both ? ` · ${data.counts.both} en double` : ""}`;
+  if (!list.length && st.kind === "serie" && (P.sections || data.plex_sections || []).length) {
+    const secs = data.plex_sections || [];
+    const hidden = secs.filter((x) => x.type === "show" && !x.shown);
+    const has = secs.some((x) => x.type === "show" && x.shown);
+    $("#vgrid").innerHTML = `<div class="empty"><div class="e">📺</div><h3>Aucune série trouvée</h3><p class="muted">${hidden.length ? `Ta bibliothèque Plex « ${esc(hidden.map((x) => x.title).join(", "))} » (séries) est masquée : coche-la dans Réglages → Plex.` : has ? "Aucune série dans les bibliothèques Plex affichées. Ajoute un coffret de série en DVD / Blu-ray, ou une série achetée en ligne." : "Plex n'a aucune bibliothèque de séries."}</p><a class="btn primary" href="#/reglages">Ouvrir les Réglages</a></div>`;
+    return;
+  }
   if (!list.length) {
     $("#vgrid").innerHTML = `<div class="empty"><div class="e">🎬</div><h3>${st.source === "plex" && !P.configured ? "Relie Plex dans les Réglages" : "Rien ici pour l'instant"}</h3>
       <p class="muted">${st.source === "plex" && !P.configured ? "Adresse du serveur + jeton Plex : ⚙ Réglages → Plex." : st.source === "numerique" ? "« ☁ Importer mes achats » : colle la liste de tes films Apple TV, Google, Prime…" : "Scanne tes DVD et Blu-ray ou ajoute-les à la main."}</p>
@@ -128,8 +147,8 @@ function draw() {
   }
   $("#vgrid").innerHTML = `<div class="vgrid">${list.map((g, i) => `<div class="vcard" data-i="${data.items.indexOf(g)}" style="--d:${Math.min(i, 30) * 18}ms">
       <div class="vposter ${caseFor(g)?.cls || ""}" data-label="${esc(caseFor(g)?.label || "")}">${g.poster ? `<img loading="lazy" src="${esc(g.poster)}" alt="" onerror="this.remove()">` : ""}<div class="vph">${esc(g.title)}</div>
-        ${g.plex?.viewed ? `<span class="vseen" title="Vu dans Plex">✓</span>` : ""}${g.kind === "serie" ? `<span class="vkind">Série</span>` : ""}</div>
-      <div class="vt">${esc(g.title)}</div><div class="vy">${esc(g.year || "")}${g.imdb ? ` · <span class="vimdb">★ ${esc(g.imdb)}</span>` : g.rt ? ` · ${rtIcon(g.rt)} ${esc(g.rt)}` : ""}</div><div class="vbs">${badges(g)}</div></div>`).join("")}</div>`;
+        ${g.plex?.viewed ? `<span class="vseen" title="Vu dans Plex">✓</span>` : ""}${g.kind === "serie" ? `<span class="vkind">Série${g.seasons_owned?.length === 1 ? ` · S${g.seasons_owned[0]}` : ""}</span>` : ""}${g.match != null && g.match < 0.75 ? `<span class="vcheck" title="Identification peu sûre : ouvre la fiche puis « 🔎 Corriger »">À vérifier</span>` : ""}</div>
+      <div class="vt">${esc(g.title)}</div><div class="vy">${esc([g.year, g.kind === "serie" && seasonsOf(g) ? `${seasonsOf(g)} saison${seasonsOf(g) > 1 ? "s" : ""}` : g.duration ? `${g.duration} min` : ""].filter(Boolean).join(" · "))}${g.imdb ? ` · <span class="vimdb">★ ${esc(g.imdb)}</span>` : g.rt ? ` · ${rtIcon(g.rt)} ${esc(g.rt)}` : ""}</div><div class="vbs">${badges(g)}</div>${missSeasons(g) ? `<div class="vseasons">⚠ ${missSeasons(g)} saison${missSeasons(g) > 1 ? "s" : ""} manquante${missSeasons(g) > 1 ? "s" : ""}</div>` : ""}</div>`).join("")}</div>`;
   $$(".vcard").forEach((c) => (c.onclick = () => detail(data.items[+c.dataset.i])));
 }
 
@@ -138,11 +157,15 @@ function detail(g) {
   const sh = sheet(`<div class="vdet">
       <div class="vdp ${caseFor(g)?.cls || ""}" data-label="${esc(caseFor(g)?.label || "")}">${g.poster ? `<img src="${esc(g.poster)}" alt="">` : "🎬"}</div>
       <div class="vdi"><h2 style="margin:0">${esc(g.title)} ${g.year ? `<span class="muted">(${esc(g.year)})</span>` : ""}</h2>
-        <div class="muted" style="font-size:13.5px;margin-top:4px">${[g.kind === "serie" ? "Série" : "Film", p?.duration && `${p.duration} min`, p?.seasons && `${p.seasons} saison${p.seasons > 1 ? "s" : ""}`, g.duration && !p?.duration && `${g.duration} min`, g.director, g.rated || p?.content_rating].filter(Boolean).map(esc).join(" · ")}</div>
+        <div class="muted" style="font-size:13.5px;margin-top:4px">${[g.kind === "serie" ? "Série" : "Film", g.rated || p?.content_rating, (p?.duration || g.duration) && `${p?.duration || g.duration} min${g.kind === "serie" ? "/ép." : ""}`, p?.seasons && `${p.seasons} saison${p.seasons > 1 ? "s" : ""}${g.seasons_total && +g.seasons_total !== +p.seasons ? ` sur ${g.seasons_total}` : ""}`, p?.episodes && `${p.episodes} épisodes`].filter(Boolean).map(esc).join(" · ")}</div>
+        ${missSeasons(g) ? `<div class="vseasons">⚠ ${missSeasons(g)} saison${missSeasons(g) > 1 ? "s" : ""} manquante${missSeasons(g) > 1 ? "s" : ""} dans Plex (${g.seasons_total} au total)</div>` : ""}
         <div class="vbs" style="margin-top:8px">${badges(g)}</div>
         ${ratingsHTML(g, true) ? `<div class="rt-row">${ratingsHTML(g, true)}${g.imdb_id ? `<a class="rt-link" href="https://www.imdb.com/title/${esc(g.imdb_id)}/" target="_blank" rel="noopener">IMDb ↗</a>` : ""}</div>` : ""}
         ${(g.genres || []).length ? `<div class="vgen">${g.genres.slice(0, 6).map((x) => `<span>${esc(x)}</span>`).join("")}</div>` : ""}</div></div>
+    ${g.match != null && g.match < 0.75 ? `<div class="vwarn">⚠ Identification peu sûre (${Math.round(g.match * 100)} %) : vérifie la jaquette et les infos, sinon utilise « 🔎 Corriger » sur ton exemplaire ci-dessous.</div>` : ""}
     ${g.summary ? `<p class="resume clamp" style="-webkit-line-clamp:5" onclick="this.classList.toggle('clamp')">${esc(g.summary)}</p>` : ""}
+    ${(() => { const rows = [["Réalisation", g.director || (p?.directors || []).join(", ")], ["Créée par", g.creators], ["Chaîne", g.network], ["Statut", { Ended: "Terminée", Running: "En cours", "To Be Determined": "À confirmer", Canceled: "Annulée" }[g.status] || g.status], ["Saisons possédées", g.kind === "serie" && g.seasons_owned?.length ? `${g.seasons_owned.sort((a, b) => a - b).join(", ")}${g.seasons_total ? ` sur ${g.seasons_total}` : ""}` : ""], ["Distribution", g.actors], ["Scénario", g.writer], ["Pays", g.country], ["Langue", g.language], ["Studio", p?.studio], ["Sortie", g.released || p?.originally], ["Récompenses", g.awards], ["Votes IMDb", g.imdb_votes], ["Ajouté", (g.added || "").slice(0, 10)]].filter(([, v]) => v);
+      return rows.length ? `<dl class="vfacts">${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>` : ""; })()}
     <div class="h3">Ce que tu possèdes</div>
     <div class="list">
       ${g.physical.map((x) => `<div class="svc"><a href="#/item/${x.id}">💿 ${esc(x.support || "Physique")}${x.condition ? ` · ${esc(x.condition)}` : ""}${x.value ? ` · ${(+x.value).toFixed(2).replace(".", ",")} €` : ""}</a><button class="btn sm v-fix" data-id="${x.id}">🔎 Corriger</button></div>`).join("")}

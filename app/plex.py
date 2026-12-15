@@ -80,6 +80,10 @@ def _fmt(m: dict, sec: dict) -> dict:
         "seasons": m.get("childCount") or "", "episodes": m.get("leafCount") or "",
         "resolution": media.get("videoResolution", ""), "added": m.get("addedAt") or 0,
         "section": sec.get("title", ""), "section_key": sec.get("key"),
+        "imdb_id": next((g["id"].split("://")[1] for g in m.get("Guid", []) if str(g.get("id", "")).startswith("imdb://")), ""),
+        "tmdb_id": next((g["id"].split("://")[1] for g in m.get("Guid", []) if str(g.get("id", "")).startswith("tmdb://")), ""),
+        "actors": [g.get("tag") for g in m.get("Role", []) if g.get("tag")][:6], "country": ", ".join(g.get("tag") for g in m.get("Country", []) if g.get("tag")),
+        "originally": m.get("originallyAvailableAt", ""), "tagline": m.get("tagline", ""),
     }
 
 
@@ -98,7 +102,7 @@ async def index(force=False):
         for sec in st["sections"]:
             if chosen and str(sec["key"]) not in chosen:
                 continue
-            r = await c.get(f"{base()}/library/sections/{sec['key']}/all")
+            r = await c.get(f"{base()}/library/sections/{sec['key']}/all", params={"includeGuids": 1})
             if r.status_code != 200:
                 continue
             for m in r.json().get("MediaContainer", {}).get("Metadata", []) or []:
@@ -139,3 +143,9 @@ def match(items: list, title: str, year: str = ""):
             best = p
             break
     return best
+
+
+def sections_info():
+    """Bibliothèques Plex connues et lesquelles sont affichées (pour expliquer pourquoi il manque des séries)."""
+    chosen = {x.strip() for x in (cfg("PLEX_SECTIONS") or "").split(",") if x.strip()}
+    return [{"key": str(s["key"]), "title": s["title"], "type": s["type"], "shown": (not chosen) or str(s["key"]) in chosen} for s in _cache.get("sections") or []]

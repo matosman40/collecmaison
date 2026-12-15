@@ -89,6 +89,12 @@ CREATE TABLE IF NOT EXISTS snapshots (
     total_items INTEGER
 );
 
+CREATE TABLE IF NOT EXISTS ratings_cache (
+    key TEXT PRIMARY KEY,
+    data TEXT,
+    fetched TEXT DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT

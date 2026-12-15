@@ -20,10 +20,11 @@ from fastapi.staticfiles import StaticFiles
 
 from . import covers, plex, shelf
 from . import cards, catalog, config, db, enrich, komga, providers, tunnel
+from . import series as tvs
 from .config import get as cfg
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
-VERSION = "2.18.0"
+VERSION = "2.19.0"
 BUILD = os.environ.get("BUILD_SHA", "")[:7]
 BUILD_DATE = os.environ.get("BUILD_DATE", "")  # ex : 2026-12-15T13:20 (heure de Paris), posé par GitHub Actions
 
@@ -800,6 +801,14 @@ def _physical_groups(rows):
             g["cover"] = cover
         if g["count"] > 1 and it["category"] in BOOKISH:  # titre de série sans le numéro
             g["title"] = providers.series_name(g["title"]) or re.sub(r"(?i)\s*[-–—:,]?\s*(tome|t\.|vol\.?|volume)?\s*\d+\s*$", "", g["title"]).strip(" -–—:,") or g["title"]
+
+    for sh in shelves.values():  # tomes manquants, pour les mettre en évidence sur les étagères
+        for g in sh.values():
+            vols = sorted({int(v) for v in g.get("volumes", []) if isinstance(v, (int, float)) or str(v).isdigit()})
+            if g["count"] > 1 and vols and vols[-1] < 400:
+                top = max(vols[-1], g.get("total", 0))
+                g["missing"] = len([n for n in range(1, top + 1) if n not in vols])
+                g["gaps"] = len([n for n in range(1, vols[-1] + 1) if n not in vols])
     return shelves
 
 
@@ -1370,6 +1379,81 @@ async def _posters_job(ids):
         await asyncio.sleep(3.2)
 
 
+_ratings_running: set = set()
+_series_tried: set = set()
+
+
+async def _series_job(ids):
+    """Réanalyse les séries déjà enregistrées (jaquette de la bonne saison, infos recoupées), une à une."""
+    for i in ids:
+        try:
+            await enrich_item(i, force_cover=False)
+            with db.connect() as c:
+                row = db.row_to_dict(c.execute("SELECT * FROM items WHERE id=?", (i,)).fetchone())
+            if row and tvs.is_series(row["title"], row.get("extra")) and (row.get("extra") or {}).get("match_confidence", 0) >= 0.6:
+                await fix_cover(i, force=True)
+        except Exception:
+            pass
+        await asyncio.sleep(1.0)
+
+
+def _is_series_item(it: dict) -> bool:
+    return tvs.is_series(it.get("title", ""), it.get("extra") or {})
+
+
+def _series_title(t: str) -> str:
+    return tvs.parse(t)["name"]
+
+
+def _apply_ratings(g: dict, d: dict):
+    """Fusionne une fiche OMDb dans un groupe de la vidéothèque (sans écraser ce que Plex ou la fiche ont déjà)."""
+    for k_src, k_dst in (("imdb_rating", "imdb"), ("rt_rating", "rt"), ("metascore", "meta"), ("imdb_id", "imdb_id"), ("rated", "rated"), ("imdb_votes", "imdb_votes"),
+                         ("awards", "awards"), ("actors", "actors"), ("director", "director"), ("runtime", "duration"), ("country", "country"), ("writer", "writer"),
+                         ("language", "language"), ("seasons", "seasons_total"), ("released", "released")):
+        if d.get(k_src):
+            if k_dst in ("imdb", "rt", "meta"):
+                g[k_dst] = str(d[k_src])  # OMDb fait foi pour les notes
+            elif not g.get(k_dst):
+                g[k_dst] = str(d[k_src])
+    if d.get("genres_en"):
+        g["genres"] = list(dict.fromkeys(g["genres"] + [x for x in providers.genres_fr(d["genres_en"]).split(", ") if x]))
+    if d.get("plot_en") and not g.get("summary"):
+        g["summary"] = d["plot_en"]
+    if d.get("type") == "series" and not g.get("plex"):
+        g["kind"] = "serie"
+    if d.get("poster") and not g.get("poster") and d["poster"].startswith("http"):
+        g["poster"] = d["poster"]
+
+
+async def _ratings_job(todo):
+    async with httpx.AsyncClient(timeout=15, follow_redirects=True) as c:
+        for t in todo:
+            if t["rk"] in _ratings_running:
+                continue
+            _ratings_running.add(t["rk"])
+            try:
+                o = await providers.omdb(c, t["title"], t["year"], t.get("imdb_id", ""), t["kind"])
+                if o and o.get("_error"):
+                    break  # clé refusée ou quota : inutile d'insister (l'erreur est signalée à l'écran)
+                with db.connect() as cx:
+                    cx.execute("INSERT OR REPLACE INTO ratings_cache(key, data, fetched) VALUES (?,?,datetime('now'))", (t["rk"], json.dumps(o or {}, ensure_ascii=False)))
+                    if o:  # on recopie aussi les notes dans les fiches physiques, pour la page de chaque objet
+                        for iid in t["ids"]:
+                            row = cx.execute("SELECT extra FROM items WHERE id=?", (iid,)).fetchone()
+                            ex = json.loads(row["extra"] or "{}") if row else {}
+                            for k in ("imdb_id", "imdb_rating", "imdb_votes", "metascore", "rt_rating", "rated", "awards", "actors", "writer", "country", "language"):
+                                if o.get(k):
+                                    ex[k] = o[k]
+                            if o.get("genres_en") and not ex.get("genres"):
+                                ex["genres"] = providers.genres_fr(o["genres_en"])
+                            cx.execute("UPDATE items SET extra=? WHERE id=?", (json.dumps(ex, ensure_ascii=False), iid))
+            except Exception:
+                pass
+            finally:
+                _ratings_running.discard(t["rk"])
+            await asyncio.sleep(0.3)
+
+
 @app.get("/api/videotheque")
 async def videotheque(bg: BackgroundTasks, source: str = "mix", q: str = "", kind: str = "", refresh: int = 0):
     """source : mix (tout), physique (DVD/Blu-ray), plex, numerique (achats Apple TV, Google…)."""
@@ -1389,13 +1473,21 @@ async def videotheque(bg: BackgroundTasks, source: str = "mix", q: str = "", kin
         px = []
     groups, order = {}, []
 
-    def grp(title, year):
+    def grp(title, year, kind="film", sure=False):
+        """Un titre = un groupe ; un film et une série homonymes (ex. Dune) restent séparés quand le type est certain."""
         k = plex.norm(title)
         for g in groups.get(k, []):
-            if not g["year"] or not year or abs(int(g["year"]) - int(year)) <= 1:
-                g["year"] = g["year"] or year
-                return g
-        g = {"title": title, "year": year, "physical": [], "digital": [], "plex": None, "poster": "", "summary": "", "genres": [], "kind": "film"}
+            if g["year"] and year and abs(int(g["year"]) - int(year)) > 1:
+                continue
+            if sure and g["sure"] and g["kind"] != kind:
+                continue
+            if not sure and g["sure"] and g["kind"] == "serie":  # un titre au type incertain ne se glisse pas dans une série
+                continue
+            if sure and not g["sure"]:
+                g["kind"], g["sure"] = kind, True
+            g["year"] = g["year"] or year
+            return g
+        g = {"title": title, "year": year, "physical": [], "digital": [], "plex": None, "poster": "", "summary": "", "genres": [], "kind": kind, "sure": sure}
         groups.setdefault(k, []).append(g)
         order.append(g)
         return g
@@ -1407,7 +1499,8 @@ async def videotheque(bg: BackgroundTasks, source: str = "mix", q: str = "", kin
         dig = is_digital(it)
         if source == "physique" and dig or source == "numerique" and not dig:
             continue
-        g = grp(it["title"], str(it.get("year") or "") if str(it.get("year") or "").isdigit() else "")
+        is_tv = _is_series_item(it)
+        g = grp(_series_title(it["title"]) if is_tv else it["title"], str(it.get("year") or "") if str(it.get("year") or "").isdigit() else "", "serie" if is_tv else "film", is_tv or bool(x.get("media_type")))
         (g["digital"] if dig else g["physical"]).append({"id": it["id"], "support": it.get("platform", ""), "store": x.get("store", ""),
                                                           "condition": it.get("condition", ""), "value": it.get("estimated_value")})
         g["poster"] = g["poster"] or (f"/media/covers/{it['cover_local']}" if it.get("cover_local") else it.get("cover_url", ""))
@@ -1419,15 +1512,28 @@ async def videotheque(bg: BackgroundTasks, source: str = "mix", q: str = "", kin
             g["genres"] = list(dict.fromkeys(g["genres"] + [s.strip() for s in str(x["genres"]).split(",") if s.strip()]))
         g["added"] = max(g.get("added") or "", it.get("created_at") or "")
         g["director"] = g.get("director") or it.get("subtitle", "")
-        if (x.get("kind") or "").startswith(("Série", "Saison")):
-            g["kind"] = "serie"
+        for k_src in ("actors", "awards", "imdb_votes", "country", "writer", "language", "network", "status", "seasons_total", "episodes_total", "creators"):
+            if x.get(k_src) and not g.get(k_src):
+                g[k_src] = str(x[k_src])
+        if x.get("match_confidence") is not None:
+            g["match"] = min(float(x["match_confidence"]), g.get("match", 1.0))
+        if x.get("season"):
+            g.setdefault("seasons_owned", [])
+            if int(x["season"]) not in g["seasons_owned"]:
+                g["seasons_owned"].append(int(x["season"]))
+        elif g["kind"] == "serie" and (m_ := tvs.parse(it["title"]))["season"]:
+            g.setdefault("seasons_owned", [])
+            if m_["season"] not in g["seasons_owned"]:
+                g["seasons_owned"].append(m_["season"])
     if source in ("mix", "plex"):
         for p in px:
-            g = grp(p["title"], p["year"])
+            g = grp(p["title"], p["year"], p["kind"], True)
             if g["plex"]:  # même titre deux fois dans Plex (versions) : on garde le premier
                 continue
             g["plex"] = {**p, "url": plex.web_url(p["id"]), "poster": f"/api/plex/thumb?path={quote(p['thumb'], safe='')}" if p.get("thumb") else ""}
-            g["kind"] = p["kind"]
+            g["imdb_id"] = g.get("imdb_id") or p.get("imdb_id", "")
+            g["actors"] = g.get("actors") or ", ".join(p.get("actors") or [])
+            g["country"] = g.get("country") or p.get("country", "")
             g["poster"] = g["poster"] or g["plex"]["poster"]
             g["summary"] = g["summary"] or p.get("summary", "")
             g["genres"] = list(dict.fromkeys(g["genres"] + [providers.genres_fr(x) for x in p.get("genres", [])]))
@@ -1448,6 +1554,32 @@ async def videotheque(bg: BackgroundTasks, source: str = "mix", q: str = "", kin
             if p:
                 g["plex"] = {**p, "url": plex.web_url(p["id"]), "poster": f"/api/plex/thumb?path={quote(p['thumb'], safe='')}" if p.get("thumb") else ""}
                 g["poster"] = g["poster"] or g["plex"]["poster"]
+    if refresh == 2:
+        _series_tried.clear()
+    todo_s = [it["id"] for it in rows if tvs.is_series(it["title"], it.get("extra")) and "match_confidence" not in (it.get("extra") or {}) and it["id"] not in _series_tried]
+    if todo_s:
+        _series_tried.update(todo_s)
+        bg.add_task(_series_job, todo_s)
+    # notes IMDb / Rotten Tomatoes / Metacritic : cache OMDb, complété en arrière-plan (1 titre toutes les 0,3 s)
+    omdb_on = bool((cfg("OMDB_API_KEY") or "").strip())
+    ratings_todo = []
+    if omdb_on:
+        with db.connect() as c:
+            cache = {r["key"]: r for r in c.execute("SELECT key, data, fetched FROM ratings_cache")}
+        for g in order:
+            g["rk"] = f"{g['kind']}|{plex.norm(g['title'])}|{g['year']}"
+            ent = cache.get(g["rk"])
+            d = json.loads(ent["data"]) if ent and ent["data"] else {}
+            if d:
+                _apply_ratings(g, d)
+            has_note = g.get("imdb") or g.get("rt") or g.get("meta")
+            stale = (not ent) or (not d and ent["fetched"] < (datetime.utcnow() - timedelta(days=30)).strftime("%Y-%m-%d %H:%M:%S")) or (refresh == 2 and not has_note)
+            if stale and not (has_note and g.get("actors") and g.get("awards") is not None and ent):
+                if g["rk"] not in _ratings_running:
+                    ratings_todo.append({"rk": g["rk"], "title": g["title"], "year": g["year"], "kind": g["kind"], "imdb_id": g.get("imdb_id", ""),
+                                         "ids": [x["id"] for x in g["physical"] + g["digital"]]})
+        if ratings_todo:
+            bg.add_task(_ratings_job, ratings_todo)
     # affiches manquantes (DVD, achats Apple TV…) : recherchées en arrière-plan, une seule fois par démarrage
     todo = [it["id"] for it in rows if not it.get("cover_url") and not it.get("cover_local") and it["id"] not in _poster_tried
             and not any(g["plex"] and g["plex"].get("poster") and any(x["id"] == it["id"] for x in g["physical"] + g["digital"]) for g in order)]
@@ -1455,6 +1587,8 @@ async def videotheque(bg: BackgroundTasks, source: str = "mix", q: str = "", kin
         _poster_tried.update(todo)
         bg.add_task(_posters_job, todo)
     pending = len(todo) + len([i for i in _posters_running if i not in todo])
+    for g in order:
+        g.pop("sure", None)
     out = order
     if kind:
         out = [g for g in out if g["kind"] == kind]
@@ -1464,7 +1598,9 @@ async def videotheque(bg: BackgroundTasks, source: str = "mix", q: str = "", kin
     out.sort(key=lambda g: plex.norm(g["title"]))
     counts = {"total": len(out), "physical": sum(1 for g in out if g["physical"]), "digital": sum(1 for g in out if g["digital"]),
               "plex": sum(1 for g in out if g["plex"]), "both": sum(1 for g in out if g["plex"] and (g["physical"] or g["digital"]))}
-    return {"items": out, "counts": counts, "plex": {"configured": plex.configured(), "count": len(px)}, "posters_pending": pending}
+    return {"items": out, "counts": counts, "plex": {"configured": plex.configured(), "count": len(px)}, "posters_pending": pending,
+            "ratings": {"configured": omdb_on, "pending": len(ratings_todo) + len(_ratings_running) + len(todo_s), "error": providers.OMDB_STATE["error"]},
+            "plex_sections": plex.sections_info()}
 
 
 def _parse_titles(text: str):
@@ -1755,7 +1891,11 @@ async def fix_cover(item_id: int, force: bool = False) -> bool:
         return False
     vol = vol if it["category"] != "film" else ""
     async with providers.client() as cl:
-        if it["category"] == "film":  # affiche : iTunes Store (gratuit), sinon le reste de l'enrichissement
+        if it["category"] == "film" and tvs.is_series(it["title"], it.get("extra")):  # série : affiche de la bonne saison
+            ex = it.get("extra") or {}
+            r = await tvs.identify(cl, it["title"], it.get("year", ""), ex.get("imdb_id", ""), ex.get("tmdb_id", ""), ex.get("season"))
+            res = {"url": (r or {}).get("cover_url", ""), "isbn": ""}
+        elif it["category"] == "film":  # affiche : iTunes Store (gratuit), sinon le reste de l'enrichissement
             f = await providers.itunes_movie(cl, it["title"], it.get("year", ""))
             res = {"url": (f or {}).get("cover_url", ""), "isbn": ""}
         else:

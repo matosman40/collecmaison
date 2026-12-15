@@ -158,3 +158,63 @@ async def find(c, series: str, vol: str = "", isbn: str = "", publisher: str = "
             url = await _mangadex(c, series, vol)
     _put(k, url, found_isbn)
     return {"url": url, "isbn": found_isbn}
+
+
+# ---------------------------------------------------------------- dernier tome paru d'une série (pour les séries en cours)
+def _nums_after_series(title: str, series: str):
+    t, sr = _n(title), _n(series)
+    if not sr or not t.startswith(sr.split()[0]):
+        return None
+    rest = t.replace(sr, " ", 1)
+    m = re.search(r"\b(?:tome|t|vol|volume|n|no)?\s*0*(\d{1,3})\b", rest)
+    return int(m.group(1)) if m and 0 < int(m.group(1)) < 300 else None
+
+
+async def series_total(c, series: str, publisher: str = "", category: str = "manga") -> int:
+    """Estimation du nombre de tomes parus en France : plus haut n° de tome trouvé dans Google Books et la BnF
+    (au moins deux tomes proches doivent exister, pour écarter un numéro isolé)."""
+    if not series:
+        return 0
+    k = f"total|{_n(series)}|{_n(publisher)}"
+    hit = _get(k)
+    if hit is not None and hit.get("url"):
+        try:
+            return int(hit["url"])
+        except ValueError:
+            return 0
+    if hit is not None:
+        return 0
+    found = set()
+    from .providers import gbooks
+    pub = (publisher or "").split(",")[0].strip()
+    for start in (0, 40, 80):
+        q = f'intitle:"{series}"' + (f' inpublisher:"{pub}"' if pub else "")
+        try:
+            r = await gbooks(c, {"q": q, "maxResults": 40, "startIndex": start, "printType": "books", "orderBy": "newest"})
+            items = r.json().get("items") or []
+        except Exception:
+            break
+        for it in items:
+            n = _nums_after_series(f"{it['volumeInfo'].get('title', '')} {it['volumeInfo'].get('subtitle', '')}", series)
+            if n:
+                found.add(n)
+        if len(items) < 40:
+            break
+    try:  # BnF : le dépôt légal recense chaque tome publié en France
+        import html as _h
+        q = f'bib.title all "{series}"' + (f' and bib.publisher all "{pub}"' if pub else "")
+        r = await c.get("https://catalogue.bnf.fr/api/SRU", params={"version": "1.2", "operation": "searchRetrieve", "query": q,
+                        "recordSchema": "dublincore", "maximumRecords": "200"}, timeout=20, headers={"Accept": "application/xml"})
+        for t in re.findall(r"<dc:title>(.*?)</dc:title>", r.text, re.S):
+            n = _nums_after_series(_h.unescape(t).split(" / ")[0], series)
+            if n:
+                found.add(n)
+    except Exception:
+        pass
+    total = 0
+    for n in sorted(found, reverse=True):  # le plus haut numéro « confirmé » par un voisin
+        if any(m in found for m in range(n - 6, n)):
+            total = n
+            break
+    _put(k, str(total) if total else "", "")
+    return total

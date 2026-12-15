@@ -23,7 +23,7 @@ from . import cards, catalog, config, db, enrich, komga, providers, tunnel
 from .config import get as cfg
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
-VERSION = "2.17.0"
+VERSION = "2.18.0"
 BUILD = os.environ.get("BUILD_SHA", "")[:7]
 BUILD_DATE = os.environ.get("BUILD_DATE", "")  # ex : 2026-12-15T13:20 (heure de Paris), posé par GitHub Actions
 
@@ -881,7 +881,23 @@ async def biblio_group(category: str, key: str):
                 kseries, kbooks = await komga.series_detail(m["id"])
         except Exception:
             pass
-    return _tome_map(items, kseries, kbooks)
+    return _tome_map(items, kseries, kbooks, await _total_hint(items, kseries))
+
+
+async def _total_hint(items, kseries=None) -> int:
+    """Série en cours sans total connu : estimation du dernier tome paru (Google Books + BnF), mise en cache."""
+    if not items or items[0]["category"] not in ("manga", "bd", "livre_enfant"):
+        return 0
+    try:
+        first = items[0]
+        x = first.get("extra") or {}
+        if isinstance(x, str):
+            x = json.loads(x or "{}")
+        title = x.get("series") or providers.series_name(first.get("title", "")) or (kseries or {}).get("title", "")
+        async with providers.client() as cl:
+            return await asyncio.wait_for(covers.series_total(cl, title, first.get("publisher", ""), first["category"]), timeout=25)
+    except Exception:
+        return 0
 
 
 def _komga_kind(kbooks) -> str:
@@ -914,7 +930,7 @@ def _ranges(nums):
     return " · ".join(out)
 
 
-def _tome_map(items, kseries, kbooks):
+def _tome_map(items, kseries, kbooks, total_hint: int = 0):
     kind = _komga_kind(kbooks)
     tomes = {}
 
@@ -956,6 +972,9 @@ def _tome_map(items, kseries, kbooks):
             total = max(total, int(((kseries or {}).get("total_books")) or 0))
         except Exception:
             pass
+    total_src = "known" if total else ""
+    if total_hint and total_hint > total and sstatus != "Terminée":
+        total, total_src = total_hint, "estimated"
     sstatus = sstatus or {"ENDED": "Terminée", "ONGOING": "En cours", "HIATUS": "En pause", "ABANDONED": "Arrêtée"}.get((kseries or {}).get("status", ""), "")
     last = int(max(nums + ([float(total)] if 0 < total < 400 else []))) if (nums or total) else 0
     have_phys = {int(float(t["number"])) for t in lst if t["physical"] and t["number"] != "?" and float(t["number"]).is_integer()}
@@ -973,7 +992,7 @@ def _tome_map(items, kseries, kbooks):
         "publisher": first.get("publisher", "") or (kseries or {}).get("publisher", ""), "summary": (kseries or {}).get("summary", ""),
         "komga": kseries, "komga_kind": kind, "tomes": lst, "chapters": chapters,
         "missing_physical": [str(n) for n in missing], "missing_ranges": _ranges(missing), "wished": sorted(wished),
-        "volumes_total": total, "last_known": last, "status": sstatus,
+        "volumes_total": total, "total_source": total_src, "last_known": last, "status": sstatus,
         "physical_count": len(phys_tomes), "copies": sum(p.get("quantity") or 1 for t in phys_tomes for p in t["physical"]),
         "komga_count": len(kbooks), "komga_read": sum(1 for bk in kbooks if bk.get("completed")),
         "value": round(sum((p["value"] or 0) * (p["quantity"] or 1) for t in lst for p in t["physical"]), 2),
@@ -1023,7 +1042,7 @@ async def komga_series_detail(series_id: str):
         rows = [db.row_to_dict(r) for r in c.execute(
             "SELECT * FROM items WHERE category IN ('manga','bd','livre','livre_enfant','livre_bebe') AND status IN ('owned','for_sale','wishlist')")]
     items = [r for r in rows if komga.same_series(r["title"], s["title"])]
-    return _tome_map(items, s, books)
+    return _tome_map(items, s, books, await _total_hint(items, s))
 
 
 @app.get("/api/komga/thumb/{kind}/{kid}")
@@ -1393,6 +1412,13 @@ async def videotheque(bg: BackgroundTasks, source: str = "mix", q: str = "", kin
                                                           "condition": it.get("condition", ""), "value": it.get("estimated_value")})
         g["poster"] = g["poster"] or (f"/media/covers/{it['cover_local']}" if it.get("cover_local") else it.get("cover_url", ""))
         g["summary"] = g["summary"] or x.get("summary", "")
+        for k_src, k_dst in (("imdb_rating", "imdb"), ("rt_rating", "rt"), ("metascore", "meta"), ("tmdb_rating", "tmdb"), ("duration", "duration"), ("imdb_id", "imdb_id"), ("rated", "rated")):
+            if x.get(k_src) and not g.get(k_dst):
+                g[k_dst] = str(x[k_src])
+        if x.get("genres"):
+            g["genres"] = list(dict.fromkeys(g["genres"] + [s.strip() for s in str(x["genres"]).split(",") if s.strip()]))
+        g["added"] = max(g.get("added") or "", it.get("created_at") or "")
+        g["director"] = g.get("director") or it.get("subtitle", "")
         if (x.get("kind") or "").startswith(("Série", "Saison")):
             g["kind"] = "serie"
     if source in ("mix", "plex"):
@@ -1404,8 +1430,18 @@ async def videotheque(bg: BackgroundTasks, source: str = "mix", q: str = "", kin
             g["kind"] = p["kind"]
             g["poster"] = g["poster"] or g["plex"]["poster"]
             g["summary"] = g["summary"] or p.get("summary", "")
-            g["genres"] = p.get("genres", [])
+            g["genres"] = list(dict.fromkeys(g["genres"] + [providers.genres_fr(x) for x in p.get("genres", [])]))
             g["year"] = g["year"] or p["year"]
+            g["duration"] = g.get("duration") or str(p.get("duration") or "")
+            if p.get("critic_src") == "rt" and p.get("critic") and not g.get("rt"):
+                g["rt"] = f"{round(float(p['critic']) * 10)}%"
+            if p.get("audience_src") == "imdb" and p.get("audience") and not g.get("imdb"):
+                g["imdb"] = f"{float(p['audience']):.1f}"
+            if p.get("critic_src") == "imdb" and p.get("critic") and not g.get("imdb"):
+                g["imdb"] = f"{float(p['critic']):.1f}"
+            if p.get("added"):
+                import datetime as _dt
+                g["added"] = max(g.get("added") or "", _dt.datetime.fromtimestamp(p["added"]).strftime("%Y-%m-%d %H:%M:%S"))
     elif plex.configured():  # vue physique / numérique : on signale quand même si le titre est aussi dans Plex
         for g in order:
             p = plex.match(px, g["title"], g["year"])
@@ -1847,3 +1883,87 @@ async def reidentify(item_id: int, request: Request):
         await _download_cover(item_id, r["cover_url"])
     with db.connect() as c:
         return _item_full(c, item_id)
+
+
+# ---- propositions d'images trouvées sur internet pour une fiche (on choisit d'un clic)
+@app.get("/api/items/{item_id}/images")
+async def item_images(item_id: int, q: str = ""):
+    with db.connect() as c:
+        it = db.row_to_dict(c.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone())
+    if not it:
+        raise HTTPException(404)
+    cat_ = it["category"]
+    x = it.get("extra") or {}
+    vol = komga.vol_number(it.get("volume")) if it.get("volume") else ""
+    series = x.get("series") or providers.series_name(it["title"]) or it["title"]
+    query = q or (f"{series} tome {vol}" if vol and cat_ in BOOKISH else it["title"])
+    out = []
+
+    def add(url, src, label=""):
+        if url and url.startswith("http") and url not in {o["url"] for o in out}:
+            out.append({"url": url, "source": src, "label": label})
+
+    async with providers.client() as cl:
+        jobs = []
+        if cat_ in BOOKISH:
+            async def gb():
+                try:
+                    r = await providers.gbooks(cl, {"q": query, "maxResults": 20, "printType": "books"})
+                    items = r.json().get("items") or []
+                    items.sort(key=lambda i: 0 if (vol and covers._vol_match(i["volumeInfo"].get("title", ""), series, vol)) else 1)
+                    for i in items:
+                        if i["volumeInfo"].get("imageLinks"):
+                            add(covers._gb_img(i["id"]), "Google Books", i["volumeInfo"].get("title", ""))
+                except Exception:
+                    pass
+            async def ol():
+                try:
+                    r = await cl.get("https://openlibrary.org/search.json", params={"q": query, "limit": 12, "fields": "title,cover_i"}, timeout=15)
+                    for d in r.json().get("docs") or []:
+                        if d.get("cover_i"):
+                            add(f"https://covers.openlibrary.org/b/id/{d['cover_i']}-L.jpg", "Open Library", d.get("title", ""))
+                except Exception:
+                    pass
+            async def isbn():
+                b = re.sub(r"[^\dX]", "", (it.get("barcode") or "").upper())
+                if len(b) in (10, 13):
+                    u = await covers.by_isbn(cl, b)
+                    add(u, "ISBN", b)
+            async def md():
+                if cat_ == "manga" and vol:
+                    add(await covers._mangadex(cl, series, vol), "MangaDex", f"Tome {vol}")
+            jobs += [gb(), ol(), isbn(), md()]
+        elif cat_ == "film":
+            async def it_():
+                for f in (await providers.itunes_movies(cl, query))[:12]:
+                    add(f["cover_url"], "Apple TV / iTunes", f"{f['title']} {f['year']}")
+            async def tm():
+                key = cfg("TMDB_API_KEY")
+                if not key:
+                    return
+                try:
+                    r = await cl.get("https://api.themoviedb.org/3/search/multi", params={"api_key": key, "query": providers.clean_title(query), "language": "fr-FR"})
+                    res = [x for x in r.json().get("results") or [] if x.get("media_type") in ("movie", "tv")][:2]
+                    for m in res:
+                        im = await cl.get(f"https://api.themoviedb.org/3/{m['media_type']}/{m['id']}/images", params={"api_key": key, "include_image_language": "fr,en,null"})
+                        for pz in (im.json().get("posters") or [])[:10]:
+                            add(f"https://image.tmdb.org/t/p/w780{pz['file_path']}", "TMDB", (pz.get("iso_639_1") or "").upper())
+                except Exception:
+                    pass
+            async def om():
+                try:
+                    key = (cfg("OMDB_API_KEY") or "").strip()
+                    if key:
+                        d = (await cl.get("https://www.omdbapi.com/", params={"apikey": key, "t": providers.clean_title(query)}, timeout=10)).json()
+                        if d.get("Poster", "N/A") != "N/A":
+                            add(d["Poster"].replace("SX300", "SX900"), "IMDb")
+                except Exception:
+                    pass
+            jobs += [it_(), tm(), om()]
+        if cat_ not in BOOKISH and cat_ != "film" or len(out) < 4:
+            async def eb():
+                for e in (await providers.ebay_search(cl, q=query, limit=12))[:12]:
+                    add(((e.get("image") or {}).get("imageUrl") or "").replace("s-l225", "s-l1600"), "eBay", e.get("title", ""))
+            jobs.append(eb())
+        await asyncio.gather(*jobs, return_exceptions=True)
+    return {"query": query, "images": out[:36]}

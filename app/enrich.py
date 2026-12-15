@@ -5,7 +5,7 @@ import re
 import xml.etree.ElementTree as ET
 
 from .config import get as cfg
-from .providers import client, clean_title, gbooks, itunes_movie, manga_info, series_name, _sudoc, isbn_variants
+from .providers import client, clean_title, gbooks, itunes_movie, omdb, genres_fr, manga_info, series_name, _sudoc, isbn_variants
 
 
 def _strip(t):
@@ -136,6 +136,26 @@ async def _film(c, it):
                         extra[k] = v
         except Exception:
             pass
+    try:  # notes IMDb / Metacritic / Rotten Tomatoes + genres
+        o = await omdb(c, it.get("title", ""), out.get("year") or it.get("year", ""), extra.get("imdb_id") or (it.get("extra") or {}).get("imdb_id", ""))
+        if o:
+            for k in ("imdb_id", "imdb_rating", "imdb_votes", "metascore", "rt_rating", "rated", "awards"):
+                if o.get(k):
+                    extra[k] = o[k]
+            if o.get("genres_en"):
+                extra["genres"] = ", ".join(dict.fromkeys([g for g in (extra.get("genres") or "").split(", ") if g] + genres_fr(o["genres_en"]).split(", ")))
+            if o.get("actors") and not extra.get("actors"):
+                extra["actors"] = o["actors"]
+            if o.get("runtime") and not extra.get("duration"):
+                extra["duration"] = o["runtime"]
+            if o.get("director") and not out.get("subtitle"):
+                out["subtitle"] = o["director"]
+            if o.get("plot_en") and not extra.get("summary"):
+                extra["summary"] = o["plot_en"]
+    except Exception:
+        pass
+    if extra.get("genres"):
+        extra["genres"] = genres_fr(extra["genres"])
     return out, extra
 
 
@@ -153,9 +173,13 @@ async def _film_tmdb(c, it):
             if not res:
                 return out, extra
             tid, kind = res[0]["id"], res[0]["media_type"]
-        r = await c.get(f"https://api.themoviedb.org/3/{kind}/{tid}", params={"api_key": key, "language": "fr-FR", "append_to_response": "credits"})
+        r = await c.get(f"https://api.themoviedb.org/3/{kind}/{tid}", params={"api_key": key, "language": "fr-FR", "append_to_response": "credits,external_ids"})
         d = r.json()
         extra["tmdb_id"] = tid
+        if (d.get("external_ids") or {}).get("imdb_id") or d.get("imdb_id"):
+            extra["imdb_id"] = d.get("imdb_id") or d["external_ids"]["imdb_id"]
+        if d.get("vote_average"):
+            extra["tmdb_rating"] = f"{d['vote_average']:.1f}"
         extra["summary"] = d.get("overview", "")
         extra["genres"] = ", ".join(g["name"] for g in d.get("genres", []))
         extra["duration"] = d.get("runtime") or (d.get("episode_run_time") or [""])[0]

@@ -92,6 +92,10 @@ def handler(req: httpx.Request):
             return httpx.Response(200, json={"results": [{"trackName": "Interstellar", "releaseDate": "2014-11-05T08:00:00Z", "artworkUrl100": "https://is1.mzstatic.com/x/100x100bb.jpg",
                                                           "artistName": "Christopher Nolan", "primaryGenreName": "Science-fiction", "longDescription": "Voyage spatial.", "trackTimeMillis": 10140000}]})
         return httpx.Response(200, json={"results": []})
+    # ---- OMDb (notes)
+    if "omdbapi.com" in u:
+        return httpx.Response(200, json={"Response": "True", "imdbID": "tt0816692", "imdbRating": "8.7", "Metascore": "74", "Genre": "Adventure, Drama, Sci-Fi",
+                                         "Ratings": [{"Source": "Rotten Tomatoes", "Value": "73%"}], "Runtime": "169 min", "Director": "Christopher Nolan"})
     # ---- Plex
     if "plex.test" in u:
         pth = req.url.path
@@ -341,5 +345,18 @@ ok(tm["wished"] == [5], "tome en envie distingué d'un tome possédé")
 it = c.post("/api/items", json={"category": "film", "title": "Interstelar", "auto_estimate": False}).json()
 fx = c.post(f"/api/items/{it['id']}/reidentify", json={"item": {"title": "Interstellar", "year": "2014", "subtitle": "Christopher Nolan", "category": "film", "cover_url": "https://x/i.jpg"}}).json()
 ok(fx["title"] == "Interstellar" and fx["year"] == "2014" and fx["subtitle"] == "Christopher Nolan", "fiche corrigée à partir d'un résultat de recherche")
+
+# ---- notes IMDb / RT / Metacritic et genres en français
+c.put("/api/settings", json={"values": {"OMDB_API_KEY": "k"}})
+f = c.post("/api/items", json={"category": "film", "title": "Interstellar", "year": "2014", "platform": "Blu-ray", "auto_estimate": False}).json()
+for _ in range(40):
+    fx = c.get(f"/api/items/{f['id']}").json()
+    if (fx.get("extra") or {}).get("imdb_rating"):
+        break
+    _tm.sleep(0.2)
+x = fx.get("extra") or {}
+ok(x.get("imdb_rating") == "8.7" and x.get("rt_rating") == "73%" and x.get("metascore") == "74" and "Science-fiction" in x.get("genres", ""), "notes IMDb / RT / Metacritic + genres FR")
+im = c.get(f"/api/items/{f['id']}/images").json()
+ok("images" in im, "propositions d'images")
 
 print("\nTout est bon.")

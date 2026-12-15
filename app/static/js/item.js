@@ -138,6 +138,7 @@ export async function viewItem(id) {
             ${it.quantity > 1 ? `<span class="badge">×${it.quantity}</span>` : ""}${it.grading ? `<span class="badge sky">${esc(it.grading)}</span>` : ""}${it.status !== "owned" ? `<span class="badge sky">${esc(statusLabel(it.status))}</span>` : ""}</div></div></div></div>
     <div class="detail"><div>
       ${x.summary ? `<div class="panel"><h3>Résumé</h3><div class="resume clamp" onclick="this.classList.toggle('clamp')">${esc(x.summary)}</div>${x.genres ? `<div class="row" style="margin-top:12px">${x.genres.split(/,\s*/).slice(0, 8).map((g) => `<span class="badge">${esc(g)}</span>`).join("")}</div>` : ""}</div>` : ""}
+      ${!src ? `<div class="panel"><h3>🖼 Choisir une image</h3><div id="img-box"></div></div>` : ""}
       <div class="panel"><h3>Informations</h3><dl class="kv">${kv.map(([k, val]) => `<dt>${k}</dt><dd>${val}</dd>`).join("")}</dl></div>
       ${x.tracklist ? `<div class="panel"><h3>Titres</h3><div class="tracklist">${esc(x.tracklist)}</div></div>` : ""}
       ${it.notes ? `<div class="panel"><h3>Mes notes</h3><div class="resume">${esc(it.notes)}</div></div>` : ""}
@@ -173,6 +174,7 @@ export async function viewItem(id) {
   $("#b-edit").onclick = () => editSheet(it, reload);
   $("#b-fix").onclick = () => fixSheet(it, reload);
   $("#b-fix2").onclick = () => fixSheet(it, reload);
+  if ($("#img-box")) loadImageChoices($("#img-box"), it, reload);
   const bs = $("#b-sold"); if (bs) bs.onclick = () => {
     const sh = sheet(`<h2>Marquer comme vendu</h2><div class="field"><label>Prix de vente (€)</label><input class="input" id="sp" inputmode="decimal" value="${esc(it.estimated_value ?? "")}"></div>
       <div class="btns" style="margin-top:14px"><button class="btn ghost" onclick="closeSheet()">Annuler</button><button class="btn primary" id="sp-ok">Valider</button></div>`);
@@ -221,7 +223,10 @@ export function fixSheet(it, reload = () => {}) {
     <form id="fx-f" class="row" style="gap:8px;flex-wrap:wrap"><input class="input" id="fx-q" value="${esc(q0)}" style="flex:1;min-width:200px">
       <select class="input" id="fx-c" style="width:auto">${(S.meta.categories || []).map((c) => `<option value="${c.id}" ${c.id === it.category ? "selected" : ""}>${c.icon} ${esc(c.label)}</option>`).join("")}</select>
       <button class="btn primary">Rechercher</button></form>
-    <div id="fx-r" style="margin-top:14px"></div>
+    <div class="h3" style="margin-top:16px">Images trouvées sur internet <span class="muted" style="text-transform:none;letter-spacing:0;font-weight:500">— touche celle qui convient</span></div>
+    <div id="fx-img-box"></div>
+    <div class="h3" style="margin-top:16px">Ou la bonne fiche complète</div>
+    <div id="fx-r" style="margin-top:6px"></div>
     <details style="margin-top:12px"><summary class="muted" style="cursor:pointer;font-size:13px">Juste changer le nom, sans chercher</summary>
       <div class="row" style="gap:8px;margin-top:8px"><input class="input" id="fx-n" value="${esc(it.title)}" style="flex:1"><button class="btn" id="fx-save">Renommer</button></div></details>
     <details style="margin-top:8px"><summary class="muted" style="cursor:pointer;font-size:13px">Mettre une image trouvée sur internet (adresse de l'image)</summary>
@@ -254,7 +259,8 @@ export function fixSheet(it, reload = () => {}) {
       } catch (err) { toast(err.message); $$(".fx-it", box).forEach((x) => (x.disabled = false)); }
     }));
   };
-  $("#fx-f", sh).onsubmit = go;
+  $("#fx-f", sh).onsubmit = (e) => { go(e); loadImageChoices($("#fx-img-box", sh), it, () => { closeSheet(); reload(); }, $("#fx-q", sh).value.trim()); };
+  loadImageChoices($("#fx-img-box", sh), it, () => { closeSheet(); reload(); });
   $("#fx-img", sh).onclick = async () => {
     const u = $("#fx-u", sh).value.trim(); if (!/^https?:\/\//.test(u)) return toast("Colle une adresse qui commence par http");
     await api(`/api/items/${it.id}/reidentify`, { method: "POST", body: { item: { cover_url: u } } });
@@ -266,4 +272,20 @@ export function fixSheet(it, reload = () => {}) {
     closeSheet(); toast("Renommé ✓"); window.dispatchEvent(new Event("cm:changed")); reload();
   };
   go();
+}
+
+
+// ------------------------------------------------------------ propositions d'images trouvées sur internet
+export async function loadImageChoices(box, it, onPicked, q = "") {
+  box.innerHTML = `<div class="ic-load"><div class="spinner" style="margin:0;width:20px;height:20px"></div><span class="muted">Recherche d'images sur internet…</span></div>`;
+  let r;
+  try { r = await api(`/api/items/${it.id}/images${q ? `?q=${encodeURIComponent(q)}` : ""}`); } catch (e) { box.innerHTML = `<div class="muted">${esc(e.message)}</div>`; return; }
+  if (!r.images.length) { box.innerHTML = `<div class="muted" style="font-size:13px">Aucune image trouvée pour « ${esc(r.query)} ». Corrige le titre ci-dessus ou colle l'adresse d'une image.</div>`; return; }
+  box.innerHTML = `<div class="ic-grid">${r.images.map((im, i) => `<button class="ic" data-i="${i}" title="${esc(im.label || im.source)}"><img src="${esc(im.url)}" loading="lazy" alt="" onerror="this.closest('.ic').remove()"><span>${esc(im.source)}</span></button>`).join("")}</div>`;
+  $$(".ic", box).forEach((b) => (b.onclick = async () => {
+    const im = r.images[+b.dataset.i];
+    $$(".ic", box).forEach((x) => x.classList.remove("on")); b.classList.add("on");
+    try { await api(`/api/items/${it.id}/reidentify`, { method: "POST", body: { item: { cover_url: im.url } } }); toast("Image choisie ✓"); window.dispatchEvent(new Event("cm:changed")); onPicked && onPicked(); }
+    catch (e) { toast(e.message); }
+  }));
 }

@@ -599,6 +599,48 @@ async def itunes_movie(c, title: str, year: str = ""):
             "duration": round((best.get("trackTimeMillis") or 0) / 60000) or "", "store_url": best.get("trackViewUrl") or best.get("collectionViewUrl") or ""}
 
 
+GENRES_FR = {"Action": "Action", "Adventure": "Aventure", "Animation": "Animation", "Biography": "Biopic", "Comedy": "Comédie", "Crime": "Policier",
+             "Documentary": "Documentaire", "Drama": "Drame", "Family": "Famille", "Fantasy": "Fantastique", "History": "Histoire", "Horror": "Horreur",
+             "Music": "Musique", "Musical": "Comédie musicale", "Mystery": "Mystère", "Romance": "Romance", "Sci-Fi": "Science-fiction", "Sport": "Sport",
+             "Thriller": "Thriller", "War": "Guerre", "Western": "Western", "Short": "Court métrage", "Reality-TV": "Téléréalité", "Talk-Show": "Talk-show",
+             "Supernatural": "Surnaturel", "Psychological": "Psychologique", "Slice of Life": "Tranche de vie", "Mecha": "Mecha", "Sports": "Sport",
+             "Science Fiction": "Science-fiction", "Fiction": "Fiction", "Comics & Graphic Novels": "BD & romans graphiques", "Juvenile Fiction": "Jeunesse"}
+
+
+def genres_fr(txt: str) -> str:
+    parts = [p.strip() for p in re.split(r"[,/|]", txt or "") if p.strip()]
+    return ", ".join(dict.fromkeys(GENRES_FR.get(p, p) for p in parts))
+
+
+async def omdb(c, title: str = "", year: str = "", imdb_id: str = ""):
+    """Notes IMDb / Metacritic / Rotten Tomatoes (OMDb, clé gratuite)."""
+    key = (cfg("OMDB_API_KEY") or "").strip()
+    if not key:
+        return None
+    params = {"apikey": key}
+    if imdb_id:
+        params["i"] = imdb_id
+    else:
+        params["t"] = clean_title(re.sub(r"(?i)\b(version longue|édition longue|extended)\b", "", title or ""))
+        if year:
+            params["y"] = str(year)
+    try:
+        d = (await c.get("https://www.omdbapi.com/", params=params, timeout=12)).json()
+        if d.get("Response") != "True" and year and not imdb_id:
+            params.pop("y", None)
+            d = (await c.get("https://www.omdbapi.com/", params=params, timeout=12)).json()
+    except Exception:
+        return None
+    if d.get("Response") != "True":
+        return None
+    rt = next((r["Value"] for r in d.get("Ratings") or [] if r.get("Source") == "Rotten Tomatoes"), "")
+    na = lambda v: "" if v in (None, "N/A") else v
+    return {"imdb_id": na(d.get("imdbID")), "imdb_rating": na(d.get("imdbRating")), "imdb_votes": na(d.get("imdbVotes")),
+            "metascore": na(d.get("Metascore")), "rt_rating": rt, "genres_en": na(d.get("Genre")), "rated": na(d.get("Rated")),
+            "director": na(d.get("Director")), "actors": na(d.get("Actors")), "runtime": re.sub(r"\D", "", na(d.get("Runtime")) or ""),
+            "plot_en": na(d.get("Plot")), "awards": na(d.get("Awards")), "year": (na(d.get("Year")) or "")[:4], "type": na(d.get("Type"))}
+
+
 async def films_by_text(c, q):
     if not cfg("TMDB_API_KEY"):
         f = await itunes_movie(c, q)

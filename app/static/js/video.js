@@ -2,7 +2,7 @@
 import { $, $$, api, esc, sheet, closeSheet, toast, view, debounce, caseOf } from "./core.js";
 import { openItemSheet, fixSheet } from "./item.js";
 
-const st = { source: localStorage.getItem("cm.vsrc") || "mix", kind: "", q: "" };
+const st = { source: localStorage.getItem("cm.vsrc") || "mix", kind: "", q: "", sort: localStorage.getItem("cm.vsort") || "title", genre: "", support: "", seen: "" };
 const STORES = ["Apple TV (iTunes)", "Google TV / Play Films", "Prime Video", "Rakuten TV", "Microsoft Store", "Canal VOD", "Orange VOD", "Universal Ciné / FilmoTV", "Steam", "Autre"];
 const SHORT = { "Apple TV (iTunes)": "Apple TV", "Google TV / Play Films": "Google", "Prime Video": "Prime", "Rakuten TV": "Rakuten", "Microsoft Store": "Microsoft", "Canal VOD": "Canal", "Orange VOD": "Orange", "Universal Ciné / FilmoTV": "FilmoTV" };
 const supShort = (s) => (/4K/i.test(s) ? "4K" : /Blu/i.test(s) ? "Blu-ray" : /DVD/i.test(s) ? "DVD" : /VHS/i.test(s) ? "VHS" : s || "Physique");
@@ -19,12 +19,22 @@ export async function viewVideo() {
       <input class="input" id="vq" placeholder="Rechercher un film, une série…" value="${esc(st.q)}" style="flex:1;min-width:180px">
       <div class="chips" id="vkind" style="margin:0;padding:0">${[["", "Films & séries"], ["film", "Films"], ["serie", "Séries"]].map(([k, l]) => `<span class="chip ${st.kind === k ? "on" : ""}" data-v="${k}">${l}</span>`).join("")}</div>
       <button class="btn sm" id="v-rf" title="Relire Plex">↻</button></div>
+    <div class="vfilters">
+      <label>Trier <select class="input" id="vs-sort">${[["title", "Titre A → Z"], ["added", "Ajoutés récemment"], ["year", "Année (récent)"], ["year_asc", "Année (ancien)"], ["imdb", "Note IMDb"], ["rt", "Rotten Tomatoes"], ["meta", "Metacritic"], ["duration", "Durée"]].map(([k, l]) => `<option value="${k}" ${st.sort === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      <label>Genre <select class="input" id="vs-genre"><option value="">Tous</option></select></label>
+      <label>Support <select class="input" id="vs-sup">${[["", "Tous"], ["4k", "4K Ultra HD"], ["bd", "Blu-ray"], ["dvd", "DVD"], ["steel", "Steelbook"], ["box", "Coffrets"], ["dig", "Achat en ligne"], ["plex", "Dans Plex"], ["noplex", "Pas dans Plex"]].map(([k, l]) => `<option value="${k}" ${st.support === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      <label>Vu <select class="input" id="vs-seen">${[["", "Tous"], ["seen", "Vus (Plex)"], ["unseen", "Pas encore vus"]].map(([k, l]) => `<option value="${k}" ${st.seen === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+    </div>
     <div id="vgrid"><div class="spinner"></div></div>`;
   $$("#vsrc .chip").forEach((c) => (c.onclick = () => { st.source = c.dataset.v; localStorage.setItem("cm.vsrc", st.source); $$("#vsrc .chip").forEach((x) => x.classList.toggle("on", x === c)); draw(); }));
   $$("#vside button").forEach((b) => (b.onclick = () => { st.source = b.dataset.v; localStorage.setItem("cm.vsrc", st.source); viewVideo(); }));
   $$("#vkind .chip").forEach((c) => (c.onclick = () => { st.kind = c.dataset.v; $$("#vkind .chip").forEach((x) => x.classList.toggle("on", x === c)); draw(); }));
   $("#vq").oninput = debounce((e) => { st.q = e.target.value; draw(); }, 200);
   $("#v-rf").onclick = () => load(true);
+  $("#vs-sort").onchange = (e) => { st.sort = e.target.value; localStorage.setItem("cm.vsort", st.sort); draw(); };
+  $("#vs-genre").onchange = (e) => { st.genre = e.target.value; draw(); };
+  $("#vs-sup").onchange = (e) => { st.support = e.target.value; draw(); };
+  $("#vs-seen").onchange = (e) => { st.seen = e.target.value; draw(); };
   $("#v-imp").onclick = importSheet;
   $("#v-add").onclick = () => openItemSheet({ category: "film", platform: "Blu-ray", condition: "bon" }, { onSaved: () => load() });
   load();
@@ -37,6 +47,8 @@ async function load(refresh = false) {
     data = all;
     const c = all.counts;
     const virt = all.items.filter((g) => g.plex || g.digital.length).length;
+    const genres = [...new Set(all.items.flatMap((g) => g.genres || []))].filter(Boolean).sort((a, b) => a.localeCompare(b, "fr"));
+    const gs = $("#vs-genre"); if (gs) gs.innerHTML = `<option value="">Tous</option>${genres.map((x) => `<option ${st.genre === x ? "selected" : ""}>${esc(x)}</option>`).join("")}`;
     const n = { mix: c.total, physique: c.physical, plex: c.plex, numerique: c.digital, virtuelle: virt };
     $$("#vsrc [data-n]").forEach((e) => (e.textContent = n[e.dataset.n] ?? ""));
     if (refresh) toast(all.plex.configured ? `Plex relu : ${all.plex.count} titres` : "Plex n'est pas configuré (Réglages)");
@@ -57,8 +69,36 @@ function filtered() {
     if (st.source === "virtuelle" && !g.plex && !g.digital.length) return false;
     if (st.kind && g.kind !== st.kind) return false;
     if (q && !g.title.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").includes(q)) return false;
+    if (st.genre && !(g.genres || []).includes(st.genre)) return false;
+    const sups = g.physical.map((p) => p.support || "");
+    if (st.support === "4k" && !sups.some((x) => /4K/i.test(x))) return false;
+    if (st.support === "bd" && !sups.some((x) => /blu/i.test(x) && !/4K/i.test(x))) return false;
+    if (st.support === "dvd" && !sups.some((x) => /dvd/i.test(x))) return false;
+    if (st.support === "steel" && !sups.some((x) => /steel/i.test(x))) return false;
+    if (st.support === "box" && !sups.some((x) => /coffret/i.test(x))) return false;
+    if (st.support === "dig" && !g.digital.length) return false;
+    if (st.support === "plex" && !g.plex) return false;
+    if (st.support === "noplex" && g.plex) return false;
+    if (st.seen === "seen" && !g.plex?.viewed) return false;
+    if (st.seen === "unseen" && g.plex?.viewed) return false;
     return true;
-  });
+  }).sort(sorter());
+}
+const num = (v) => parseFloat(String(v || "").replace(",", ".").replace("%", "")) || 0;
+function sorter() {
+  const t = (a, b) => a.title.localeCompare(b.title, "fr", { sensitivity: "base" });
+  const by = (f, dir = -1) => (a, b) => (dir * (f(a) - f(b))) || t(a, b);
+  return { title: t, added: (a, b) => String(b.added || "").localeCompare(String(a.added || "")) || t(a, b), year: by((g) => +g.year || 0), year_asc: by((g) => +g.year || 9999, 1),
+    imdb: by((g) => num(g.imdb)), rt: by((g) => num(g.rt)), meta: by((g) => num(g.meta)), duration: by((g) => num(g.duration)) }[st.sort] || t;
+}
+const rtIcon = (v) => (num(v) >= 60 ? "🍅" : "🤢");
+function ratingsHTML(g, big = false) {
+  const r = [];
+  if (g.imdb) r.push(`<span class="rt-b imdb" title="Note IMDb">${big ? "IMDb " : "★ "}<b>${esc(g.imdb)}</b></span>`);
+  if (g.rt) r.push(`<span class="rt-b tomato" title="Rotten Tomatoes">${rtIcon(g.rt)} <b>${esc(g.rt)}</b></span>`);
+  if (g.meta) r.push(`<span class="rt-b meta ${num(g.meta) >= 61 ? "g" : num(g.meta) >= 40 ? "m" : "r"}" title="Metacritic"><b>${esc(g.meta)}</b>${big ? " Metacritic" : ""}</span>`);
+  if (!r.length && g.tmdb) r.push(`<span class="rt-b" title="Note TMDB">TMDB <b>${esc(g.tmdb)}</b></span>`);
+  return r.join("");
 }
 
 // le support le plus « noble » possédé donne le boîtier : 4K > Blu-ray > DVD ; un film seulement numérique reste une affiche
@@ -89,7 +129,7 @@ function draw() {
   $("#vgrid").innerHTML = `<div class="vgrid">${list.map((g, i) => `<div class="vcard" data-i="${data.items.indexOf(g)}" style="--d:${Math.min(i, 30) * 18}ms">
       <div class="vposter ${caseFor(g)?.cls || ""}" data-label="${esc(caseFor(g)?.label || "")}">${g.poster ? `<img loading="lazy" src="${esc(g.poster)}" alt="" onerror="this.remove()">` : ""}<div class="vph">${esc(g.title)}</div>
         ${g.plex?.viewed ? `<span class="vseen" title="Vu dans Plex">✓</span>` : ""}${g.kind === "serie" ? `<span class="vkind">Série</span>` : ""}</div>
-      <div class="vt">${esc(g.title)}</div><div class="vy">${esc(g.year || "")}</div><div class="vbs">${badges(g)}</div></div>`).join("")}</div>`;
+      <div class="vt">${esc(g.title)}</div><div class="vy">${esc(g.year || "")}${g.imdb ? ` · <span class="vimdb">★ ${esc(g.imdb)}</span>` : g.rt ? ` · ${rtIcon(g.rt)} ${esc(g.rt)}` : ""}</div><div class="vbs">${badges(g)}</div></div>`).join("")}</div>`;
   $$(".vcard").forEach((c) => (c.onclick = () => detail(data.items[+c.dataset.i])));
 }
 
@@ -98,8 +138,10 @@ function detail(g) {
   const sh = sheet(`<div class="vdet">
       <div class="vdp ${caseFor(g)?.cls || ""}" data-label="${esc(caseFor(g)?.label || "")}">${g.poster ? `<img src="${esc(g.poster)}" alt="">` : "🎬"}</div>
       <div class="vdi"><h2 style="margin:0">${esc(g.title)} ${g.year ? `<span class="muted">(${esc(g.year)})</span>` : ""}</h2>
-        <div class="muted" style="font-size:13.5px;margin-top:4px">${[g.kind === "serie" ? "Série" : "Film", p?.duration && `${p.duration} min`, p?.seasons && `${p.seasons} saison${p.seasons > 1 ? "s" : ""}`, (g.genres || []).join(", "), p?.rating && `★ ${(+p.rating).toFixed(1)}`, p?.content_rating].filter(Boolean).map(esc).join(" · ")}</div>
-        <div class="vbs" style="margin-top:8px">${badges(g)}</div></div></div>
+        <div class="muted" style="font-size:13.5px;margin-top:4px">${[g.kind === "serie" ? "Série" : "Film", p?.duration && `${p.duration} min`, p?.seasons && `${p.seasons} saison${p.seasons > 1 ? "s" : ""}`, g.duration && !p?.duration && `${g.duration} min`, g.director, g.rated || p?.content_rating].filter(Boolean).map(esc).join(" · ")}</div>
+        <div class="vbs" style="margin-top:8px">${badges(g)}</div>
+        ${ratingsHTML(g, true) ? `<div class="rt-row">${ratingsHTML(g, true)}${g.imdb_id ? `<a class="rt-link" href="https://www.imdb.com/title/${esc(g.imdb_id)}/" target="_blank" rel="noopener">IMDb ↗</a>` : ""}</div>` : ""}
+        ${(g.genres || []).length ? `<div class="vgen">${g.genres.slice(0, 6).map((x) => `<span>${esc(x)}</span>`).join("")}</div>` : ""}</div></div>
     ${g.summary ? `<p class="resume clamp" style="-webkit-line-clamp:5" onclick="this.classList.toggle('clamp')">${esc(g.summary)}</p>` : ""}
     <div class="h3">Ce que tu possèdes</div>
     <div class="list">

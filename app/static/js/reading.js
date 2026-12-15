@@ -1,5 +1,5 @@
 // Komga : accueil numérique, fiches série (papier + numérique), liseuse intégrée
-import { $, $$, S, api, esc, eur, toast, sheet, closeSheet, ic, cat, condShort, condLabel, linksHTML, quickLinks, imgOr, view } from "./core.js";
+import { $, $$, S, api, esc, eur, toast, sheet, closeSheet, ic, cat, condShort, condLabel, linksHTML, quickLinks, imgOr, view, fakeCover } from "./core.js";
 import { openItemSheet, fixSheet } from "./item.js";
 
 const kState = { lib: "", search: "" };
@@ -102,7 +102,7 @@ export async function viewSerie(source, a, b) {
     const img = p?.cover || t.komga?.thumb || (ghost ? `/api/cover/img?${new URLSearchParams({ series: d.title, vol: t.number, publisher: d.publisher || "", category })}` : "");
     const qty = (t.physical || []).reduce((n, x) => n + (x.quantity || 1), 0);
     return `<button class="sx-tome ${ghost ? "ghost" : ""} ${wished.has(String(t.number)) ? "wished" : ""}" data-n="${esc(t.number)}">
-      <span class="sx-cv"><span class="sx-ph">${esc(t.number)}</span>${img ? `<img src="${esc(img)}" loading="lazy" alt="" onerror="this.remove()">` : ""}
+      <span class="sx-cv">${ghost ? `<span class="sx-ph">${esc(t.number)}</span>` : fakeCover(`${d.title} — Tome ${t.number}`)}${img ? `<img src="${esc(img)}" loading="lazy" alt="" onerror="this.remove()">` : ""}
         ${t.komga?.progress && !t.komga.completed ? `<i class="sx-pg" style="--p:${t.komga.progress}%"></i>` : ""}</span>
       <span class="sx-tl"><b>Tome ${esc(t.number)}</b>${ghost ? (wished.has(String(t.number)) ? `<em class="w">envie</em>` : `<em>manquant</em>`)
         : `${p ? `<em class="c-${esc(p.condition || "x")}">${esc(condShort(p.condition) || "papier")}${qty > 1 ? ` ×${qty}` : ""}</em>` : ""}${t.komga ? `<em class="dg">${t.komga.completed ? "lu" : "Komga"}</em>` : ""}`}</span></button>`;
@@ -115,7 +115,7 @@ export async function viewSerie(source, a, b) {
       body = owned.length ? `<div class="sx-grid">${owned.map((t) => tile(t, "owned")).join("")}</div>`
         : `<div class="sx-empty">Aucun ${unit} papier pour l'instant.<br><button class="btn primary" id="s-add2">➕ Ajouter un tome</button></div>`;
     } else if (sx.tab === "missing") {
-      body = missing.length ? `<div class="sx-note"><div><b>${plural(missing.length, "tome")} à trouver</b>${d.volumes_total ? ` sur ${d.volumes_total} parus` : last ? ` jusqu'au tome ${last}` : ""}</div>
+      body = missing.length ? `<div class="sx-note"><div><b>${plural(missing.length, "tome")} à trouver</b>${d.volumes_total ? ` sur ${d.volumes_total} parus${d.total_source === "estimated" ? " (dernier tome trouvé en librairie)" : ""}` : last ? ` jusqu'au tome ${last}` : ""}</div>
             <div class="sx-ranges">${esc(d.missing_ranges)}</div>
             ${!d.volumes_total ? `<div class="sx-hint">Le nombre de tomes parus n'est pas connu : indique-le dans la fiche d'un tome (« Nb de tomes de la série ») pour voir tous les manquants.</div>` : ""}</div>
           <div class="sx-grid">${missing.map((n) => tile({ number: n, physical: [] }, "missing")).join("")}</div>`
@@ -148,7 +148,7 @@ export async function viewSerie(source, a, b) {
               ${k ? stat(d.komga_count, chapters ? `chapitre${d.komga_count > 1 ? "s" : ""} Komga` : `tome${d.komga_count > 1 ? "s" : ""} Komga`, "sky") : ""}
               ${d.value ? stat(eur(d.value, true), "valeur", "gold") : ""}</div>
             ${last ? `<div class="sx-prog"><i style="width:${Math.min(100, pct)}%"></i></div>
-              <div class="sx-ptext">Collection papier complète à <b>${pct} %</b>${d.volumes_total ? ` · ${d.volumes_total} tomes parus` : ` · jusqu'au tome ${last}`}</div>` : ""}
+              <div class="sx-ptext">Collection papier complète à <b>${pct} %</b>${d.volumes_total ? ` · ${d.volumes_total} tomes parus${d.total_source === "estimated" ? " (estimation)" : ""}` : ` · jusqu'au tome ${last}`}</div>` : ""}
           </div></div></section>
       <div class="sx-actions">
         ${next ? `<a class="btn sky" href="#/lire/${next.id}">▶ ${next.page > 0 ? "Reprendre" : "Lire"} ${chapters ? "le chapitre" : "le tome"} ${esc(next.number)}</a>` : ""}

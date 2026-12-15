@@ -20,6 +20,7 @@ SETTINGS = [
     ("DISCOGS_TOKEN", "Jeton Discogs", True, "Prix", "discogs.com/settings/developers → Générer un jeton. CD et vinyles : fiche + prix."),
     ("GOOGLE_BOOKS_API_KEY", "Clé Google Books (facultatif)", True, "Métadonnées", "console.cloud.google.com → API Books. Évite les refus de Google quand on scanne beaucoup."),
     ("TMDB_API_KEY", "Clé TMDB (v3)", True, "Métadonnées", "themoviedb.org/settings/api. Affiches, résumés, durée des films."),
+    ("OMDB_API_KEY", "Clé OMDb (notes IMDb, Metacritic, Rotten Tomatoes)", True, "Métadonnées", "Gratuit : omdbapi.com/apikey.aspx → FREE (1 000 requêtes/jour), la clé arrive par e-mail."),
     ("REBRICKABLE_API_KEY", "Clé Rebrickable", True, "Métadonnées", "rebrickable.com/api. Fiches LEGO : nom, année, nombre de pièces, image."),
     ("BGG_TOKEN", "Jeton BoardGameGeek", True, "Métadonnées", "boardgamegeek.com/applications. Fiches jeux de société."),
     ("POKEMONTCG_API_KEY", "Clé pokemontcg.io (facultatif)", True, "Métadonnées", "Secours pour les prix Pokémon."),

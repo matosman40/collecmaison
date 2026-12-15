@@ -43,7 +43,7 @@ export async function viewLibrary() {
       <select class="input" id="f-status"><option value="active">Possédés + en vente</option>${S.meta.statuses.map((s) => `<option value="${s.id}" ${L.status === s.id ? "selected" : ""}>${esc(s.label)}</option>`).join("")}<option value="" ${L.status === "" ? "selected" : ""}>Tout</option></select>
       <select class="input" id="f-cond"><option value="">Tous les états</option>${allConds().map((c) => `<option value="${c.id}" ${L.condition === c.id ? "selected" : ""}>${esc(c.label)}</option>`).join("")}</select>
       <select class="input" id="f-loc"><option value="">Tous les rangements</option></select>
-      <select class="input" id="f-sort">${[["title", "Titre A→Z"], ["value", "Valeur ↓"], ["recent", "Ajouts récents"], ["count", "Nb d'exemplaires ↓"]].map(([k, l]) => `<option value="${k}" ${L.sort === k ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <select class="input" id="f-sort">${[["title", "Titre A→Z"], ["author", "Auteur A→Z"], ["value", "Valeur ↓"], ["recent", "Ajouts récents"], ["count", "Nb de tomes / exemplaires ↓"], ["complete", "Séries les plus complètes"], ["incomplete", "Séries à compléter"]].map(([k, l]) => `<option value="${k}" ${L.sort === k ? "selected" : ""}>${l}</option>`).join("")}</select>
     </div>
     <div class="chips" id="cats"></div>
     <div id="lib-body"><div class="spinner"></div></div>`;
@@ -111,7 +111,10 @@ function matchGroup(g, itemsByGroup) {
   return true;
 }
 function sortGroups(gs) {
-  const f = { title: (a, b) => a.title.localeCompare(b.title, "fr"), value: (a, b) => b.value - a.value, count: (a, b) => b.qty - a.qty, recent: (a, b) => (b.item_id || 0) - (a.item_id || 0) }[L.sort];
+  const pct = (g) => (g.total ? g.count / g.total : g.count > 1 ? 0.5 : 2);
+  const f = { title: (a, b) => a.title.localeCompare(b.title, "fr"), author: (a, b) => (a.subtitle || "~").localeCompare(b.subtitle || "~", "fr") || a.title.localeCompare(b.title, "fr"),
+    value: (a, b) => b.value - a.value, count: (a, b) => b.qty - a.qty, recent: (a, b) => (b.item_id || 0) - (a.item_id || 0),
+    complete: (a, b) => pct(b) - pct(a), incomplete: (a, b) => pct(a) - pct(b) }[L.sort];
   return gs.sort(f || undefined);
 }
 function itemsByGroupMap() {

@@ -35,6 +35,12 @@ def handler(req: httpx.Request):
         return httpx.Response(429, json={"error": {"message": "quota"}})
     if "googleapis.com/books" in u and "27234000" in u:
         return httpx.Response(200, json={})
+    if "googleapis.com/books" in u and "intitle" in u:
+        if "startIndex=0" in u or "startIndex" not in u:
+            return httpx.Response(200, json={"items": [{"volumeInfo": {"title": t, "authors": ["Thierry Courtin"], "publishedDate": "2010", "imageLinks": {"thumbnail": "http://img/x.jpg"},
+                                  "industryIdentifiers": [{"type": "ISBN_13", "identifier": "97820925" + str(i).zfill(5)}]}} for i, t in enumerate(
+                ["T'choupi se brosse les dents", "T'choupi va à la ferme", "T'choupi à la piscine", "T'choupi et Doudou", "T'choupi à la piscine - Edition 2015", "Autre livre"])]})
+        return httpx.Response(200, json={})
     if "googleapis.com/books" in u:
         return httpx.Response(200, json={"items": [{"volumeInfo": {"title": "One Piece", "description": "<p>Luffy veut devenir roi des pirates.</p>",
                                                                    "pageCount": 208, "categories": ["Comics"], "language": "fr",
@@ -461,5 +467,18 @@ r = c.post("/api/series/assign", json={"ids": [fid, sid], "series": "Petits conc
 sh = c.get("/api/biblio/shelves?source=papier").json()
 g2 = {g["title"]: g for g in next(s for s in sh["shelves"] if s["id"] == "livre_enfant")["groups"]}
 ok(g2.get("Petits concerts", {}).get("count") == 2 and "Le Fifre" not in g2, "regroupement manuel en série")
+
+cg = c.get("/api/series/catalog", params={"name": "T'choupi", "author": "Thierry Courtin"}).json()
+tt = {b["title"]: b for b in cg["books"]}
+ok(len(cg["books"]) == 4 and "Autre livre" not in tt, "catalogue : séries filtrées et doublons d'éditions retirés")
+ok(tt["T'choupi se brosse les dents"]["owned_id"] and tt["T'choupi va à la ferme"]["owned_id"] and not tt["T'choupi à la piscine"]["owned_id"], "catalogue : possédés et manquants repérés")
+ok(cg["missing"] == 2 and cg["owned"] == 2, "catalogue : 2 manquants")
+sh = c.get("/api/biblio/shelves?source=papier").json()
+g3 = {g["title"]: g for g in next(s for s in sh["shelves"] if s["id"] == "livre_enfant")["groups"]}
+ok(g3["T'choupi"].get("missing") == 2, "étagère : « 2 manquants » sur la série T'choupi")
+r = c.post("/api/series/create", json={"name": "T'choupi", "category": "livre_enfant", "books": [{**tt["T'choupi à la piscine"], "status": "wishlist"}, {**tt["T'choupi et Doudou"], "status": "owned"}]}).json()
+ok(r["created"] == 2, "création depuis le catalogue")
+cg2 = c.get("/api/series/catalog", params={"name": "T'choupi"}).json()
+ok(cg2["missing"] == 0 or cg2["missing"] == 1, "après création, le catalogue se met à jour")
 
 print("\nTout est bon.")

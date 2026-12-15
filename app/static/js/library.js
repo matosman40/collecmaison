@@ -447,11 +447,29 @@ async function groupSheet(onDone) {
     <input class="in" id="g-q" placeholder="Filtrer (ex. musée, sportif…)" style="width:100%;margin-bottom:8px">
     <div id="g-list" style="max-height:42vh;overflow:auto;display:grid;gap:4px">${draw()}</div>
     <input class="in" id="g-name" list="g-ds" placeholder="Nom de la série (ex. Esprit sportif)" style="width:100%;margin:12px 0 8px"><datalist id="g-ds">${d.series.map((s) => `<option value="${esc(s)}">`).join("")}</datalist>
-    <div class="btns"><button class="btn" id="g-x">Fermer</button><button class="btn primary" id="g-ok">📚 Regrouper la sélection</button></div>`;
+    <div class="btns"><button class="btn" id="g-x">Fermer</button><button class="btn primary" id="g-ok">📚 Regrouper la sélection</button></div>
+    <h3 style="margin:18px 0 6px">➕ Créer une série qui existe</h3>
+    <p class="muted" style="margin:0 0 8px">Tape le nom d'une série (T'choupi, P'tit Loup, Trotro…) : je cherche tous ses livres, tu choisis ceux que tu as, le reste va dans tes envies.</p>
+    <div class="row" style="gap:8px"><input class="in" id="c-name" placeholder="Nom de la série" style="flex:1"><button class="btn" id="c-go">🔎 Chercher</button></div><div id="c-res"></div>`;
   const sel = new Set();
   const bind = () => $$("#g-list input", sh).forEach((i) => { i.checked = sel.has(i.value); i.onchange = () => (i.checked ? sel.add(i.value) : sel.delete(i.value)); });
   bind();
   $("#g-q", sh).oninput = (e) => { $("#g-list", sh).innerHTML = draw(e.target.value); bind(); };
+  $("#c-go", sh).onclick = async () => {
+    const nm = $("#c-name", sh).value.trim(); if (!nm) return toast("Tape un nom de série");
+    const res = $("#c-res", sh); res.innerHTML = `<div class="spinner"></div>`;
+    let cg; try { cg = await api(`/api/series/catalog?${new URLSearchParams({ name: nm })}`); } catch (e) { res.innerHTML = `<p class="muted">Erreur : ${esc(e.message)}</p>`; return; }
+    if (!cg.books.length) { res.innerHTML = `<p class="muted">Aucun livre trouvé pour « ${esc(nm)} ». Essaie l'orthographe exacte du titre.</p>`; return; }
+    res.innerHTML = `<p class="muted" style="margin:10px 0 6px">${cg.books.length} livres trouvés · tu en as déjà ${cg.owned}. Coche ceux que tu possèdes :</p>
+      <div style="max-height:38vh;overflow:auto;display:grid;gap:4px">${cg.books.map((b, i) => `<label class="grp-row"><input type="checkbox" data-i="${i}" ${b.owned_id ? "checked disabled" : ""}><span class="grp-t">${esc(b.title)}</span><small class="muted">${b.owned_id ? "✓ possédé" : b.wish_id ? "envie" : esc(b.year || "")}</small></label>`).join("")}</div>
+      <div class="btns" style="margin-top:10px"><button class="btn primary" id="c-ok">✓ Créer la série</button></div>`;
+    $("#c-ok", res).onclick = async () => {
+      const own = new Set($$("input[data-i]:checked:not(:disabled)", res).map((i) => +i.dataset.i));
+      const books = cg.books.filter((b, i) => !b.owned_id && !b.wish_id).map((b) => ({ ...b, status: cg.books.indexOf(b) >= 0 && own.has(cg.books.indexOf(b)) ? "owned" : "wishlist" }));
+      const r = await api("/api/series/create", { method: "POST", body: { name: nm, category: "livre_enfant", books } });
+      toast(`✓ Série « ${nm} » : ${r.created} fiche${r.created > 1 ? "s" : ""} créée${r.created > 1 ? "s" : ""}`); closeSheet(); onDone && onDone();
+    };
+  };
   $("#g-x", sh).onclick = () => closeSheet();
   $("#g-ok", sh).onclick = async () => {
     const name = $("#g-name", sh).value.trim();

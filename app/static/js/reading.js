@@ -92,7 +92,15 @@ export async function viewSerie(source, a, b) {
   const wished = new Set((d.wished || []).map(String));
   const last = d.last_known || 0;
   const pct = last ? Math.round((d.physical_count / last) * 100) : 0;
-  if (!["owned", "missing", "digital"].includes(sx.tab) || (sx.tab === "digital" && !k) || (sx.tab === "owned" && !owned.length && k)) sx.tab = owned.length ? "owned" : k ? "digital" : "missing";
+  const unnum = source !== "komga" && !last && ["livre_enfant", "livre_bebe", "livre", "bd"].includes(category) && d.tomes.every((t) => t.number === "?");
+  let cg = null;
+  const syncCg = () => { cg = unnum && sx.cat?.name === d.title ? sx.cat : null; };
+  syncCg();
+  if (unnum && !cg && sx.catLoading !== d.title) {
+    sx.catLoading = d.title;
+    api(`/api/series/catalog?${new URLSearchParams({ name: d.title, author: d.authors || "" })}`).then((r) => { sx.cat = r; sx.catLoading = ""; draw(); }).catch(() => { sx.cat = { name: d.title, books: [], owned: 0, missing: 0 }; sx.catLoading = ""; draw(); });
+  }
+  if (!["owned", "missing", "digital", "catalog"].includes(sx.tab) || (sx.tab === "digital" && !k) || (sx.tab === "owned" && !owned.length && k)) sx.tab = owned.length ? "owned" : k ? "digital" : "missing";
   const plural = (n, w) => `${n} ${w}${n > 1 ? "s" : ""}`;
   const stat = (n, l, cls = "") => `<div class="sx-stat ${cls}"><b>${n}</b><span>${l}</span></div>`;
 
@@ -104,16 +112,25 @@ export async function viewSerie(source, a, b) {
     return `<button class="sx-tome ${ghost ? "ghost" : ""} ${wished.has(String(t.number)) ? "wished" : ""}" data-n="${esc(t.number)}">
       <span class="sx-cv">${ghost ? `<span class="sx-ph">${esc(t.number)}</span>` : fakeCover(`${d.title} — Tome ${t.number}`)}${img ? `<img src="${esc(img)}" loading="lazy" alt="" onerror="this.remove()">` : ""}
         ${t.komga?.progress && !t.komga.completed ? `<i class="sx-pg" style="--p:${t.komga.progress}%"></i>` : ""}</span>
-      <span class="sx-tl"><b>Tome ${esc(t.number)}</b>${ghost ? (wished.has(String(t.number)) ? `<em class="w">envie</em>` : `<em>manquant</em>`)
+      <span class="sx-tl"><b>${t.number === "?" ? esc(p?.title || "Livre") : `Tome ${esc(t.number)}`}</b>${ghost ? (wished.has(String(t.number)) ? `<em class="w">envie</em>` : `<em>manquant</em>`)
         : `${p ? `<em class="c-${esc(p.condition || "x")}">${esc(condShort(p.condition) || "papier")}${qty > 1 ? ` ×${qty}` : ""}</em>` : ""}${t.komga ? `<em class="dg">${t.komga.completed ? "lu" : "Komga"}</em>` : ""}`}</span></button>`;
   };
 
   const draw = () => {
-    const tabs = [["owned", "Ma collection", owned.length], ["missing", "Manquants", missing.length], k ? ["digital", chapters ? "Chapitres numériques" : "Numérique", d.komga_count] : null].filter(Boolean);
+    syncCg();
+    const tabs = [["owned", "Ma collection", owned.length], unnum ? ["catalog", "Livres manquants", cg ? cg.missing : "…"] : null, !unnum ? ["missing", "Manquants", missing.length] : null, k ? ["digital", chapters ? "Chapitres numériques" : "Numérique", d.komga_count] : null].filter(Boolean);
     let body = "";
     if (sx.tab === "owned") {
       body = owned.length ? `<div class="sx-grid">${owned.map((t) => tile(t, "owned")).join("")}</div>`
         : `<div class="sx-empty">Aucun ${unit} papier pour l'instant.<br><button class="btn primary" id="s-add2">➕ Ajouter un tome</button></div>`;
+    } else if (sx.tab === "catalog") {
+      body = !cg ? `<div class="spinner"></div><p class="muted" style="text-align:center">Recherche de tous les livres de la série…</p>`
+        : !cg.books.length ? `<div class="sx-empty">Je n'ai pas trouvé le catalogue de cette série sur internet.<br><button class="btn" id="c-retry">🔄 Réessayer</button></div>`
+        : `<div class="sx-note"><div><b>${cg.missing} livre${cg.missing > 1 ? "s" : ""} à trouver</b> sur ${cg.books.length} référencés · tu en as ${cg.owned}</div>
+            <div class="sx-hint">Catalogue d'après Google Books / Open Library : quelques éditions ou rééditions peuvent apparaître en double.</div></div>
+          <div class="sx-grid">${cg.books.map((b, i) => [b, i]).sort((x, y) => (!!x[0].owned_id) - (!!y[0].owned_id)).map(([b, i]) => `<button class="sx-tome ${b.owned_id ? "" : "ghost"} ${b.wish_id ? "wished" : ""}" data-ci="${i}">
+            <span class="sx-cv">${fakeCover(b.title)}${b.cover_url ? `<img src="${esc(b.cover_url)}" loading="lazy" alt="" onerror="this.remove()">` : ""}</span>
+            <span class="sx-tl"><b>${esc(b.title)}</b>${b.owned_id ? `<em class="c-bon">✓ possédé</em>` : b.wish_id ? `<em class="w">envie</em>` : `<em>manquant</em>`}</span></button>`).join("")}</div>`;
     } else if (sx.tab === "missing") {
       body = missing.length ? `<div class="sx-note"><div><b>${plural(missing.length, "tome")} à trouver</b>${d.volumes_total ? ` sur ${d.volumes_total} parus${d.total_source === "estimated" ? " (dernier tome trouvé en librairie)" : ""}` : last ? ` jusqu'au tome ${last}` : ""}</div>
             <div class="sx-ranges">${esc(d.missing_ranges)}</div>
@@ -155,12 +172,17 @@ export async function viewSerie(source, a, b) {
         ${k ? `<button class="btn" id="s-panels">▦ Vignette par vignette</button>` : ""}
         <button class="btn ${k ? "" : "primary"}" id="s-add">➕ Ajouter un tome</button>
         ${missing.length ? `<button class="btn" id="s-wish">✨ Manquants en envies</button>` : ""}
+        ${cg?.missing ? `<button class="btn" id="c-wish">✨ Livres manquants en envies</button>` : ""}
         ${d.physical_count ? `<button class="btn ghost" id="s-cov">🖼 Jaquettes</button>` : ""}
         ${k?.url ? `<a class="btn ghost" href="${esc(k.url)}" target="_blank" rel="noopener">Komga ↗</a>` : ""}</div>
       ${d.summary ? `<p class="sx-summary clamp" onclick="this.classList.toggle('clamp')">${esc(d.summary)}</p>` : ""}
+      ${cg?.missing && sx.tab !== "catalog" ? `<button class="sx-alert" id="c-alert"><b>⚠ ${cg.missing} livre${cg.missing > 1 ? "s" : ""} manquant${cg.missing > 1 ? "s" : ""}</b><span>${cg.owned} possédé${cg.owned > 1 ? "s" : ""} sur ${cg.books.length} référencés</span><em>Voir →</em></button>` : ""}
       ${missing.length && sx.tab !== "missing" ? `<button class="sx-alert" id="s-alert"><b>⚠ ${plural(missing.length, "tome")} manquant${missing.length > 1 ? "s" : ""}</b><span>${esc(d.missing_ranges || "")}</span><em>Voir →</em></button>` : ""}
       <div class="sx-tabs">${tabs.map(([key, l, n]) => `<button data-t="${key}" class="${sx.tab === key ? "on" : ""} ${key === "missing" && n ? "sx-tab-miss" : ""}">${l}<span>${n}</span></button>`).join("")}</div>
       <div class="sx-body">${body}</div>`;
+    const ca = $("#c-alert", v); if (ca) ca.onclick = () => { sx.tab = "catalog"; draw(); };
+    const cr = $("#c-retry", v); if (cr) cr.onclick = () => { sx.cat = null; sx.catLoading = ""; api(`/api/series/catalog?${new URLSearchParams({ name: d.title, author: d.authors || "", refresh: 1 })}`).then((r) => { sx.cat = r; draw(); }); };
+    $$(".sx-tome[data-ci]", v).forEach((el) => (el.onclick = () => catBook(d, cg.books[+el.dataset.ci], category)));
     const al = $("#s-alert", v); if (al) al.onclick = () => { sx.tab = "missing"; draw(); };
     $$(".sx-tabs button", v).forEach((bt) => (bt.onclick = () => { sx.tab = bt.dataset.t; draw(); }));
     $$(".sx-pager button", v).forEach((bt) => (bt.onclick = () => { sx.page = +bt.dataset.p; draw(); }));
@@ -171,6 +193,13 @@ export async function viewSerie(source, a, b) {
     };
     $("#s-add").onclick = () => addTome(d, missing[0] || "");
     const a2 = $("#s-add2"); if (a2) a2.onclick = () => addTome(d, missing[0] || "");
+    const cw = $("#c-wish"); if (cw) cw.onclick = async () => {
+      const bks = cg.books.filter((b) => !b.owned_id && !b.wish_id);
+      if (!bks.length) return toast("Tout est déjà dans tes envies");
+      if (!confirm(`Ajouter ${bks.length} livre${bks.length > 1 ? "s" : ""} manquant${bks.length > 1 ? "s" : ""} de « ${d.title} » à tes envies ?`)) return;
+      const r = await api("/api/series/create", { method: "POST", body: { name: d.title, category, books: bks.map((b) => ({ ...b, status: "wishlist" })) } });
+      toast(`${r.created} livre${r.created > 1 ? "s" : ""} ajouté${r.created > 1 ? "s" : ""} aux envies`); sx.cat = null; window.dispatchEvent(new HashChangeEvent("hashchange"));
+    };
     const sw = $("#s-wish"); if (sw) sw.onclick = async () => {
       const vols = missing.filter((n) => !wished.has(String(n)));
       if (!vols.length) return toast("Tous les manquants sont déjà dans tes envies");
@@ -191,7 +220,21 @@ export async function viewSerie(source, a, b) {
   };
   draw();
 }
-const sx = { tab: "owned", page: 0 };
+const sx = { tab: "owned", page: 0, cat: null, catLoading: "" };
+
+function catBook(d, b, category) {
+  const sh = sheet(`<h2 style="margin-top:0">${esc(b.title)}</h2><p class="muted" style="margin-top:-6px">${esc([b.author, b.publisher, b.year].filter(Boolean).join(" · "))}</p>
+    ${b.cover_url ? `<img src="${esc(b.cover_url)}" alt="" style="max-height:200px;border-radius:10px;display:block;margin:0 auto 12px">` : ""}
+    <div class="list">${b.owned_id ? `<a class="btn block" href="#/item/${b.owned_id}">✓ Voir ma fiche</a>` : `<button class="btn primary block" id="cb-own">📖 Je l'ai</button>${b.wish_id ? `<a class="btn block" href="#/item/${b.wish_id}">✨ Déjà dans mes envies</a>` : `<button class="btn block" id="cb-wish">✨ Ajouter à mes envies</button>`}`}
+      <div class="h3" style="margin-top:8px">Prix en occasion</div>${linksHTML(quickLinks(b.title, category))}</div>`);
+  const add = async (status) => {
+    await api("/api/series/create", { method: "POST", body: { name: d.title, category, books: [{ ...b, status }] } });
+    closeSheet(); toast(status === "owned" ? "✓ Ajouté à ta collection" : "✓ Ajouté aux envies"); sx.cat = null; window.dispatchEvent(new HashChangeEvent("hashchange"));
+  };
+  const o = $("#cb-own", sh); if (o) o.onclick = () => add("owned");
+  const w = $("#cb-wish", sh); if (w) w.onclick = () => add("wishlist");
+  $$("a.btn", sh).forEach((x) => x.addEventListener("click", () => closeSheet()));
+}
 
 function addTome(d, number, status = "owned") {
   openItemSheet({ category: d.category || "manga", title: d.title, volume: number, subtitle: d.authors || "", publisher: d.publisher || "", condition: "bon", status },

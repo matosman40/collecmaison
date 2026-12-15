@@ -26,7 +26,7 @@ from . import bookcheck
 from .config import get as cfg
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
-VERSION = "2.21.1"
+VERSION = "2.22.0"
 BUILD = os.environ.get("BUILD_SHA", "")[:7]
 BUILD_DATE = os.environ.get("BUILD_DATE", "")  # ex : 2026-12-15T13:20 (heure de Paris), posé par GitHub Actions
 
@@ -870,6 +870,112 @@ async def series_assign(request: Request):
     return {"ok": True, "n": len(ids)}
 
 
+# ---- catalogue d'une série sans numéros (T'choupi, P'tit Loup…) : tous les livres qui existent, ceux que tu as, ceux qui manquent
+def _ctitle(t: str, name: str = "") -> str:
+    n = kids.norm(re.sub(r"(?i)\s*[-–—(]\s*(edition|édition|nouvelle|ed\.|poche|cartonn).*$", "", t or ""))
+    return n
+
+
+async def _series_catalog_fetch(name: str, author: str = ""):
+    key = kids.norm(name)
+    out, seen = [], set()
+    async with providers.client() as c:
+        qs = [f'intitle:"{name}"' + (f' inauthor:"{author}"' if author else "")]
+        if author:
+            qs.append(f'intitle:"{name}"')
+        for q in qs:
+            for start in (0, 40, 80):
+                try:
+                    r = await providers.gbooks(c, {"q": q, "maxResults": 40, "startIndex": start, "langRestrict": "fr", "printType": "books"}, timeout=12)
+                    items = r.json().get("items") or []
+                except Exception:
+                    items = []
+                for it in items:
+                    v = it.get("volumeInfo") or {}
+                    t = v.get("title", "")
+                    if key not in kids.norm(t).replace(" ", "") and key not in kids.norm(t):
+                        continue
+                    nt = _ctitle(t)
+                    if not nt or nt in seen:
+                        continue
+                    seen.add(nt)
+                    ids = {i["type"]: i["identifier"] for i in v.get("industryIdentifiers", [])}
+                    out.append({"title": t, "author": ", ".join(v.get("authors", [])), "year": (v.get("publishedDate") or "")[:4],
+                                "cover_url": (v.get("imageLinks") or {}).get("thumbnail", "").replace("http://", "https://"),
+                                "barcode": ids.get("ISBN_13", ids.get("ISBN_10", "")), "publisher": v.get("publisher", "")})
+                if len(items) < 40:
+                    break
+        if not out:
+            for b in await providers.books_by_text(c, f"{name} {author}".strip()):
+                nt = _ctitle(b["title"])
+                if key in kids.norm(b["title"]) and nt not in seen:
+                    seen.add(nt)
+                    out.append({"title": b["title"], "author": b.get("subtitle", ""), "year": b.get("year", ""), "cover_url": b.get("cover_url", ""),
+                                "barcode": b.get("barcode", ""), "publisher": b.get("publisher", "")})
+    return sorted(out, key=lambda b: b["title"].lower())
+
+
+def _catalog_cached(name: str):
+    with db.connect() as c:
+        r = c.execute("SELECT data FROM ratings_cache WHERE key=? AND fetched > datetime('now','-14 days')", ("serie|" + kids.norm(name),)).fetchone()
+    return json.loads(r["data"]) if r else None
+
+
+def _catalog_view(name: str, books: list):
+    with db.connect() as c:
+        rows = [db.row_to_dict(r) for r in c.execute("SELECT * FROM items WHERE status IN ('owned','for_sale','wishlist') AND category IN (%s)" % ",".join("?" * len(BOOKISH)), BOOKISH)]
+    kids.assign(rows)
+    key = kids.norm(name)
+    mine = [r for r in rows if r.get("_sk") == key or kids.norm(name) in kids.norm(r["title"])]
+    have = {}
+    for r in mine:
+        have[_ctitle(r["title"])] = r
+    out = []
+    for b in books:
+        nt = _ctitle(b["title"])
+        m = have.get(nt)
+        if not m:
+            m = next((r for k2, r in have.items() if k2 and (shelf.similarity(k2, nt) >= 0.86)), None)
+        out.append({**b, "owned_id": m["id"] if m and m["status"] != "wishlist" else None, "wish_id": m["id"] if m and m["status"] == "wishlist" else None})
+    return {"name": name, "books": out, "owned": sum(1 for b in out if b["owned_id"]), "missing": sum(1 for b in out if not b["owned_id"]),
+            "extra_owned": len([r for r in mine if r["status"] != "wishlist"]) - sum(1 for b in out if b["owned_id"])}
+
+
+@app.get("/api/series/catalog")
+async def series_catalog(name: str, author: str = "", refresh: int = 0):
+    name = name.strip()
+    if not name:
+        raise HTTPException(400, "Nom de série vide")
+    books = None if refresh else _catalog_cached(name)
+    if books is None:
+        books = await _series_catalog_fetch(name, author)
+        if books:
+            with db.connect() as c:
+                c.execute("INSERT OR REPLACE INTO ratings_cache(key, data, fetched) VALUES (?,?,datetime('now'))", ("serie|" + kids.norm(name), json.dumps(books, ensure_ascii=False)))
+    return _catalog_view(name, books)
+
+
+@app.post("/api/series/create")
+async def series_create(request: Request, bg: BackgroundTasks):
+    """Crée une série qui existe vraiment : les livres choisis deviennent des fiches (possédés ou envies), rattachées à la série."""
+    b = await request.json()
+    name = (b.get("name") or "").strip()
+    cat_ = b.get("category") if b.get("category") in BOOKISH else "livre_enfant"
+    made = 0
+    with db.connect() as c:
+        have = {_ctitle(r["title"]) for r in c.execute("SELECT title FROM items WHERE category=?", (cat_,))}
+        for bk in b.get("books", [])[:300]:
+            if _ctitle(bk.get("title", "")) in have:
+                continue
+            d = db.clean_item({"category": cat_, "title": bk["title"], "subtitle": bk.get("author", ""), "publisher": bk.get("publisher", ""), "year": bk.get("year") or None,
+                               "barcode": bk.get("barcode", ""), "cover_url": bk.get("cover_url", ""), "status": "owned" if bk.get("status") == "owned" else "wishlist",
+                               "condition": "bon", "extra": {"series": name}})
+            cols = ",".join(d.keys())
+            c.execute(f"INSERT INTO items ({cols}) VALUES ({','.join('?' * len(d))})", list(d.values()))
+            made += 1
+    return {"created": made}
+
+
 @app.get("/api/biblio/shelves")
 async def biblio_shelves(source: str = "papier"):
     with db.connect() as c:
@@ -877,6 +983,12 @@ async def biblio_shelves(source: str = "papier"):
                 FROM items i WHERE status IN ('owned','for_sale') ORDER BY title COLLATE NOCASE""")]
     kids.assign(rows)
     shelves = _physical_groups(rows)
+    for cat_id in ("livre_enfant", "livre_bebe"):
+        for g in shelves.get(cat_id, {}).values():
+            if g["count"] > 1 and not g.get("volumes"):
+                bk = _catalog_cached(g["title"])
+                if bk:
+                    g["missing"] = _catalog_view(g["title"], bk)["missing"]
     kidx = []
     kst = await komga.status()
     if kst.get("ok"):
@@ -941,7 +1053,12 @@ async def biblio_group(category: str, key: str):
                 kseries, kbooks = await komga.series_detail(m["id"])
         except Exception:
             pass
-    return _tome_map(items, kseries, kbooks, await _total_hint(items, kseries))
+    res = _tome_map(items, kseries, kbooks, await _total_hint(items, kseries))
+    if items[0].get("_sname"):
+        res["title"] = items[0]["_sname"]
+        a = [i.get("subtitle") for i in items if i.get("subtitle")]
+        res["authors"] = max(set(a), key=a.count) if a else res["authors"]
+    return res
 
 
 _total_tasks: dict = {}
@@ -1006,15 +1123,16 @@ def _tome_map(items, kseries, kbooks, total_hint: int = 0):
     kind = _komga_kind(kbooks)
     tomes = {}
 
-    def slot(n):
-        return tomes.setdefault(n or "?", {"number": n or "?", "physical": [], "wish": [], "komga": None})
+    def slot(n, uid=None):
+        key = n or (f"?{uid}" if uid else "?")   # livres sans numéro : une case chacun
+        return tomes.setdefault(key, {"number": n or "?", "physical": [], "wish": [], "komga": None})
 
     owned_items = [it for it in items if it.get("status") != "wishlist"]
     for it in items:
         rec = {"id": it["id"], "condition": it.get("condition", ""), "quantity": it.get("quantity", 1), "status": it.get("status"),
                "value": it.get("estimated_value"), "title": it["title"],
                "cover": (f"/media/covers/{it['cover_local']}" if it.get("cover_local") else it.get("cover_url") or "")}
-        slot(komga.vol_number(it.get("volume")))["wish" if it.get("status") == "wishlist" else "physical"].append(rec)
+        slot(komga.vol_number(it.get("volume")), it["id"] if it["category"] in kids.KIDS else None)["wish" if it.get("status") == "wishlist" else "physical"].append(rec)
     if kind == "volumes":
         for bk in kbooks:
             slot(bk["number"])["komga"] = bk

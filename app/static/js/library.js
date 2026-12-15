@@ -2,6 +2,7 @@
 import { $, $$, S, api, esc, eur, toast, sheet, closeSheet, ic, cat, condShort, condClass, condLabel, coverSrc, statusLabel, complLabel,
   shapeFor, imgOr, allConds, debounce, trioHTML, view } from "./core.js";
 import { caseOf } from "./core.js";
+import { fixSheet } from "./item.js";
 import { renderKomgaHome } from "./reading.js";
 import { spineHTML, tintSpines } from "./spines.js";
 
@@ -271,8 +272,9 @@ export async function pickBook(bookEl, g, opt = {}) {
           ${it.purchase_price != null && it.estimated_value != null ? `<div class="line ${it.estimated_value >= it.purchase_price ? "pos" : "neg"}">${it.estimated_value >= it.purchase_price ? "▲ +" : "▼ "}${eur((it.estimated_value - it.purchase_price) * it.quantity)} vs achat</div>` : ""}
           ${it.estimated_value ? trioHTML(it.estimated_value) : ""}</div>
         ${x.summary ? `<p class="resume">${esc(x.summary)}</p>` : ""}
-        <div class="btns"><button class="btn primary" id="p-open">Ouvrir la fiche</button></div>`;
+        <div class="btns"><button class="btn primary" id="p-open">Ouvrir la fiche</button><button class="btn" id="p-fix">🔎 Corriger titre / image</button></div>`;
       $("#p-open", info).onclick = () => go(`#/item/${it.id}`);
+      $("#p-fix", info).onclick = () => { closePick(); setTimeout(() => fixSheet(it, () => window.dispatchEvent(new Event("cm:changed"))), 350); };
     }
   } catch (e) { info.innerHTML = `<p class="muted" style="text-align:center">Erreur : ${esc(e.message)}</p>`; }
 }

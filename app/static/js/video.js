@@ -1,6 +1,6 @@
 // Vidéothèque : DVD / Blu-ray physiques + bibliothèque Plex + films achetés en ligne (Apple TV, Google, Prime…)
 import { $, $$, api, esc, sheet, closeSheet, toast, view, debounce, caseOf } from "./core.js";
-import { openItemSheet } from "./item.js";
+import { openItemSheet, fixSheet } from "./item.js";
 
 const st = { source: localStorage.getItem("cm.vsrc") || "mix", kind: "", q: "" };
 const STORES = ["Apple TV (iTunes)", "Google TV / Play Films", "Prime Video", "Rakuten TV", "Microsoft Store", "Canal VOD", "Orange VOD", "Universal Ciné / FilmoTV", "Steam", "Autre"];
@@ -103,8 +103,8 @@ function detail(g) {
     ${g.summary ? `<p class="resume clamp" style="-webkit-line-clamp:5" onclick="this.classList.toggle('clamp')">${esc(g.summary)}</p>` : ""}
     <div class="h3">Ce que tu possèdes</div>
     <div class="list">
-      ${g.physical.map((x) => `<a class="svc" href="#/item/${x.id}"><span>💿 ${esc(x.support || "Physique")}${x.condition ? ` · ${esc(x.condition)}` : ""}</span><span class="muted">${x.value ? `${(+x.value).toFixed(2).replace(".", ",")} €` : "fiche ›"}</span></a>`).join("")}
-      ${g.digital.map((x) => `<a class="svc" href="#/item/${x.id}"><span>☁ ${esc(x.store || "Achat numérique")}</span><span class="muted">non revendable · fiche ›</span></a>`).join("")}
+      ${g.physical.map((x) => `<div class="svc"><a href="#/item/${x.id}">💿 ${esc(x.support || "Physique")}${x.condition ? ` · ${esc(x.condition)}` : ""}${x.value ? ` · ${(+x.value).toFixed(2).replace(".", ",")} €` : ""}</a><button class="btn sm v-fix" data-id="${x.id}">🔎 Corriger</button></div>`).join("")}
+      ${g.digital.map((x) => `<div class="svc"><a href="#/item/${x.id}">☁ ${esc(x.store || "Achat numérique")} <span class="muted">· non revendable</span></a><button class="btn sm v-fix" data-id="${x.id}">🔎 Corriger</button></div>`).join("")}
       ${p ? `<div class="svc"><span>▶ Plex · ${esc(p.section)}${p.resolution ? ` · ${esc(String(p.resolution).toUpperCase())}` : ""}${p.viewed ? " · vu" : ""}</span>${p.url ? `<a class="btn sm" href="${esc(p.url)}" target="_blank" rel="noopener">Ouvrir dans Plex</a>` : ""}</div>` : ""}
     </div>
     <div class="btns" style="margin-top:14px">
@@ -112,6 +112,7 @@ function detail(g) {
       ${!g.digital.length ? `<button class="btn" id="d-dig">☁ Je l'ai acheté en ligne</button>` : ""}
       <button class="btn primary" onclick="closeSheet()">Fermer</button></div>`);
   const pre = { category: "film", title: g.title, year: g.year, cover_url: p?.poster ? "" : g.poster, extra: { summary: g.summary || "", kind: g.kind === "serie" ? "Série" : "Film" } };
+  $$(".v-fix", sh).forEach((bt) => (bt.onclick = async () => { const it = await api(`/api/items/${bt.dataset.id}`); closeSheet(true); fixSheet(it, () => load()); }));
   const b1 = $("#d-phy", sh); if (b1) b1.onclick = () => { closeSheet(true); openItemSheet({ ...pre, platform: "Blu-ray", condition: "bon" }, { onSaved: () => load() }); };
   const b2 = $("#d-dig", sh); if (b2) b2.onclick = () => { closeSheet(true); openItemSheet({ ...pre, platform: "Numérique (acheté en ligne)", extra: { ...pre.extra, store: "Apple TV (iTunes)" } }, { onSaved: () => load() }); };
 }

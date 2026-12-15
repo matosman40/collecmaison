@@ -1,6 +1,6 @@
 // Komga : accueil numérique, fiches série (papier + numérique), liseuse intégrée
 import { $, $$, S, api, esc, eur, toast, sheet, closeSheet, ic, cat, condShort, condLabel, linksHTML, quickLinks, imgOr, view } from "./core.js";
-import { openItemSheet } from "./item.js";
+import { openItemSheet, fixSheet } from "./item.js";
 
 const kState = { lib: "", search: "" };
 
@@ -200,12 +200,13 @@ function tomeSheet(d, t) {
     ${t.komga ? `<p class="muted" style="margin-top:-6px">💾 Sur Komga · ${t.komga.pages} pages${t.komga.completed ? " · ✓ lu" : t.komga.page ? ` · page ${t.komga.page}` : ""}</p>` : ""}
     <p class="muted">${t.physical.length ? `📖 En papier : ${t.physical.map((p) => `${esc(condLabel(p.condition) || "—")}${p.value ? ` (${eur(p.value)})` : ""}`).join(", ")}` : "Tu n'as pas ce tome en papier."}</p>
     <div class="list">${t.komga ? `<a class="btn sky block" href="#/lire/${t.komga.id}">▶ ${t.komga.page && !t.komga.completed ? "Reprendre" : "Lire"} maintenant</a>` : ""}
-      ${t.physical.map((p) => `<a class="btn block" href="#/item/${p.id}">Ma fiche papier (${esc(condShort(p.condition) || "—")})</a>`).join("")}
+      ${t.physical.map((p) => `<a class="btn block" href="#/item/${p.id}">Ma fiche papier (${esc(condShort(p.condition) || "—")})</a><button class="btn block t-fix" data-id="${p.id}">🔎 Corriger titre / jaquette de ce tome</button>`).join("")}
       <button class="btn block" id="t-add">➕ ${t.physical.length ? "Ajouter un autre exemplaire" : "Je l'ai en papier"}</button>
       ${!t.physical.length && !(t.wish || []).length ? `<button class="btn block" id="t-wish">✨ Ajouter à mes envies</button>` : ""}
       ${(t.wish || []).map((w) => `<a class="btn block" href="#/item/${w.id}">✨ Dans mes envies</a>`).join("")}
       <div class="h3" style="margin-top:8px">Prix en occasion</div>${linksHTML(quickLinks(`${d.title} tome ${t.number}`, d.category))}</div>`);
   $("#t-add", sh).onclick = () => addTome(d, t.number);
+  $$(".t-fix", sh).forEach((bt) => (bt.onclick = async () => { const it = await api(`/api/items/${bt.dataset.id}`); closeSheet(true); fixSheet(it, () => window.dispatchEvent(new HashChangeEvent("hashchange"))); }));
   const w = $("#t-wish", sh); if (w) w.onclick = () => addTome(d, t.number, "wishlist");
   $$("a.btn", sh).forEach((x) => x.addEventListener("click", () => closeSheet()));
 }

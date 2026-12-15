@@ -131,7 +131,7 @@ export async function viewItem(id) {
   v.innerHTML = `
     <div class="hero"><div class="blur" style="background-image:url('${esc(x.backdrop || src)}')"></div>
       <div class="in"><div class="cover3d"><div class="cv ${shape} ${["box", "card"].includes(shape) ? "contain" : ""} ${c === "film" ? caseOf(it.platform)?.cls || "" : ""}" data-label="${c === "film" ? esc(caseOf(it.platform)?.label || "") : ""}" id="cv">${src ? `<img src="${esc(src)}">` : cat(c).icon}<div class="shine"></div></div></div>
-        <div><span class="back" onclick="history.length > 1 ? history.back() : (location.hash='#/biblio')">${ic("back", 'style="width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2"')} Retour</span>
+        <div><span class="back" onclick="history.length > 1 ? history.back() : (location.hash='#/biblio')">${ic("back", 'style="width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2"')} Retour</span><button class="btn sm fix-top" id="b-fix2" type="button">🔎 Pas le bon titre / la bonne image ? Corriger</button>
           <h1>${esc(it.title)}${it.volume ? ` <span class="muted" style="font-weight:400">T.${esc(it.volume)}</span>` : ""}</h1>
           <div class="by">${esc([it.subtitle, it.platform, it.publisher, it.year].filter(Boolean).join(" · "))}</div>
           <div class="badges">${it.condition ? `<span class="badge ${condClass(it.condition)}">${esc(condLabel(it.condition))}</span>` : ""}${it.completeness ? `<span class="badge">${esc(complLabel(it.completeness))}</span>` : ""}
@@ -172,6 +172,7 @@ export async function viewItem(id) {
     try { await api(`/api/items/${id}/enrich`, { method: "POST" }); toast("Fiche complétée ✨"); reload(); } catch (err) { toast(err.message); e.target.disabled = false; } };
   $("#b-edit").onclick = () => editSheet(it, reload);
   $("#b-fix").onclick = () => fixSheet(it, reload);
+  $("#b-fix2").onclick = () => fixSheet(it, reload);
   const bs = $("#b-sold"); if (bs) bs.onclick = () => {
     const sh = sheet(`<h2>Marquer comme vendu</h2><div class="field"><label>Prix de vente (€)</label><input class="input" id="sp" inputmode="decimal" value="${esc(it.estimated_value ?? "")}"></div>
       <div class="btns" style="margin-top:14px"><button class="btn ghost" onclick="closeSheet()">Annuler</button><button class="btn primary" id="sp-ok">Valider</button></div>`);
@@ -212,7 +213,7 @@ export async function viewItem(id) {
 
 
 // ------------------------------------------------------------ mauvaise fiche : on cherche la bonne (titre, ISBN, code-barres) et on la réapplique
-function fixSheet(it, reload) {
+export function fixSheet(it, reload = () => {}) {
   const BOOK = ["livre", "manga", "bd", "livre_enfant", "livre_bebe", "magazine"];
   const q0 = BOOK.includes(it.category) && it.volume ? `${(it.extra || {}).series || it.title.replace(/\s*[—–-]\s*tome.*$/i, "")} tome ${it.volume}` : it.title;
   const sh = sheet(`<h2 style="margin-top:0">Retrouver la bonne fiche</h2>
@@ -222,7 +223,10 @@ function fixSheet(it, reload) {
       <button class="btn primary">Rechercher</button></form>
     <div id="fx-r" style="margin-top:14px"></div>
     <details style="margin-top:12px"><summary class="muted" style="cursor:pointer;font-size:13px">Juste changer le nom, sans chercher</summary>
-      <div class="row" style="gap:8px;margin-top:8px"><input class="input" id="fx-n" value="${esc(it.title)}" style="flex:1"><button class="btn" id="fx-save">Renommer</button></div></details>`);
+      <div class="row" style="gap:8px;margin-top:8px"><input class="input" id="fx-n" value="${esc(it.title)}" style="flex:1"><button class="btn" id="fx-save">Renommer</button></div></details>
+    <details style="margin-top:8px"><summary class="muted" style="cursor:pointer;font-size:13px">Mettre une image trouvée sur internet (adresse de l'image)</summary>
+      <div class="row" style="gap:8px;margin-top:8px"><input class="input" id="fx-u" placeholder="https://…jpg" style="flex:1"><button class="btn" id="fx-img">Utiliser cette image</button></div>
+      <div class="muted" style="font-size:12px;margin-top:6px">Sur le site, appui long (ou clic droit) sur l'image → « Copier l'adresse de l'image ».</div></details>`);
   const go = async (e) => {
     e && e.preventDefault();
     const q = $("#fx-q", sh).value.trim(), cat = $("#fx-c", sh).value, box = $("#fx-r", sh);
@@ -251,6 +255,11 @@ function fixSheet(it, reload) {
     }));
   };
   $("#fx-f", sh).onsubmit = go;
+  $("#fx-img", sh).onclick = async () => {
+    const u = $("#fx-u", sh).value.trim(); if (!/^https?:\/\//.test(u)) return toast("Colle une adresse qui commence par http");
+    await api(`/api/items/${it.id}/reidentify`, { method: "POST", body: { item: { cover_url: u } } });
+    closeSheet(); toast("Image mise à jour ✓"); window.dispatchEvent(new Event("cm:changed")); reload();
+  };
   $("#fx-save", sh).onclick = async () => {
     const t = $("#fx-n", sh).value.trim(); if (!t) return;
     await api(`/api/items/${it.id}`, { method: "PUT", body: { title: t } });

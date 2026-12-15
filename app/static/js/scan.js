@@ -2,10 +2,11 @@
 import { openPhoneSheet, $, $$, S, api, esc, eur, toast, sheet, closeSheet, ic, cat, condsFor, condLabel, coefFor, pickerHTML, bindPicker, linksHTML, quickLinks,
   searchQueryFor, verdictHTML, trioHTML, resale, nowStamp, round2, statusLabel, view } from "./core.js";
 import { openItemSheet } from "./item.js";
+import { Scanner, decodeImage, validCode } from "./barcode.js";
 
 const st = { tab: "code", mode: "check", batch: false, last: "", lastAt: 0, cond: "bon", game: "pokemon", cq: "", cards: [] };
 let qr = null;
-export async function stopCamera() { if (qr) { try { if (qr.isScanning) await qr.stop(); } catch (e) {} try { qr.clear(); } catch (e) {} qr = null; } }
+export async function stopCamera() { if (qr) { qr.stop(); qr = null; } }
 const svg = (n) => ic(n, 'style="width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.9"');
 
 export async function viewScan() {
@@ -36,10 +37,15 @@ function drawCode() {
   const box = $("#tab-body");
   box.innerHTML = `<div class="scan-grid"><div class="sticky">
       ${modeHTML()}
-      <div class="camera" id="cam"><div id="reader"></div>
-        <div class="idle" id="idle"><div><div class="ill">${ic("camera")}</div><b>Scanne un code-barres</b>Livre, manga, BD, CD, vinyle, DVD, jeu, LEGO, jouet…<br><br><button class="btn primary" id="cam-go">Activer la caméra</button></div></div>
+      <div class="camera" id="cam"><video id="vid" playsinline muted style="width:100%;height:100%;object-fit:cover"></video>
+        <div class="idle" id="idle"><div><div class="ill">${ic("camera")}</div><b>Scanne un code-barres</b>Livre, manga, BD, CD, vinyle, DVD, jeu, LEGO, jouet…<br><br>
+          <div class="row" style="justify-content:center"><button class="btn primary" id="cam-go">Activer la caméra</button>
+          <label class="btn">📸 Photo du code<input type="file" accept="image/*" capture="environment" hidden id="snap"></label></div></div></div>
         <div class="frame hidden" id="frame"><i></i><i></i><i></i><i></i></div>
-        <div class="cam-bar hidden" id="cam-bar"><span class="pill" id="cam-stop">■ Arrêter</span><span class="pill">Vise le code-barres</span></div></div>
+        <div class="cam-bar hidden" id="cam-bar"><span class="pill" id="cam-stop">■ Arrêter</span>
+          <span class="row" style="gap:6px"><span class="pill hidden" id="cam-zoom">🔍 ×2</span><span class="pill hidden" id="cam-torch">🔦</span>
+          <label class="pill" style="margin:0">📸<input type="file" accept="image/*" capture="environment" hidden id="snap2"></label></span></div></div>
+      <p class="muted" id="cam-tip" style="font-size:12.5px;margin:-4px 2px 12px">Astuce : tiens le code bien à plat, à 10-15 cm, dans le cadre. Si ça ne lit pas, utilise 📸 : une photo nette se lit presque toujours.</p>
       <form class="row" id="manual" style="margin-bottom:6px"><input class="input grow" id="mcode" placeholder="Ou tape le code / l'ISBN" inputmode="numeric" autocomplete="off" style="flex:1;min-width:0"><button class="btn primary">OK</button></form>
     </div><div><div id="result"></div>
       <div class="panel" id="recent-p"><div class="row" style="margin-bottom:10px"><div class="h3 grow" style="margin:0">Derniers scans</div><button class="btn sm ghost" id="clr">Effacer</button></div><div class="list" id="recent"></div></div>
@@ -47,6 +53,13 @@ function drawCode() {
   bindMode(box);
   $("#cam-go").onclick = startCamera;
   $("#cam-stop").onclick = async () => { await stopCamera(); $("#idle").classList.remove("hidden"); $("#frame").classList.add("hidden"); $("#cam-bar").classList.add("hidden"); };
+  const onSnap = async (e) => {
+    const f = e.target.files[0]; if (!f) return; e.target.value = "";
+    toast("Lecture de la photo…");
+    const code = await decodeImage(f).catch(() => null);
+    if (code) onCode(code); else toast("Code-barres illisible sur la photo : rapproche-toi ou tape-le à la main");
+  };
+  $("#snap").onchange = onSnap; $("#snap2").onchange = onSnap;
   $("#manual").onsubmit = (e) => { e.preventDefault(); const c = $("#mcode").value.replace(/[\s-]/g, ""); if (c) onCode(c); $("#mcode").blur(); };
   $("#clr").onclick = async () => { await api("/api/scans", { method: "DELETE" }); loadRecent(); };
   loadRecent();
@@ -65,16 +78,19 @@ async function loadRecent() {
 
 async function startCamera() {
   if (!window.isSecureContext) { toast("La caméra demande une adresse https : ouvre l'appli avec ce lien"); return openPhoneSheet(); }
+  if (!navigator.mediaDevices?.getUserMedia) return toast("Ce navigateur ne donne pas accès à la caméra : utilise 📸 Photo du code");
   try {
     await stopCamera();
-    const F = window.Html5QrcodeSupportedFormats;
-    qr = new window.Html5Qrcode("reader", { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128, F.CODE_39], verbose: false, experimentalFeatures: { useBarCodeDetectorIfSupported: true } });
-    $("#idle").classList.add("hidden");
-    await qr.start({ facingMode: "environment" }, { fps: 12, qrbox: (w, h) => ({ width: Math.floor(w * 0.78), height: Math.floor(h * 0.34) }), aspectRatio: 1.3333, disableFlip: true }, (t) => onCode(t), () => {});
-    $("#frame").classList.remove("hidden"); $("#cam-bar").classList.remove("hidden");
-  } catch (e) { $("#idle").classList.remove("hidden"); toast("Caméra indisponible : " + (e.message || e)); }
+    qr = await new Scanner($("#vid"), (c) => onCode(c)).start();
+    $("#idle").classList.add("hidden"); $("#frame").classList.remove("hidden"); $("#cam-bar").classList.remove("hidden");
+    if (qr.hasTorch) { const t = $("#cam-torch"); t.classList.remove("hidden"); let on = false; t.onclick = async () => { on = !on; await qr.torch(on); t.style.background = on ? "var(--gold)" : ""; }; }
+    if (qr.hasZoom) { const z = $("#cam-zoom"); z.classList.remove("hidden"); let zz = 1; z.onclick = async () => { zz = zz === 1 ? 2 : 1; await qr.zoom(zz); z.textContent = zz === 1 ? "🔍 ×2" : "🔍 ×1"; }; }
+  } catch (e) {
+    qr = null; $("#idle").classList.remove("hidden");
+    toast(e.name === "NotAllowedError" ? "Autorise la caméra dans les réglages du navigateur" : "Caméra indisponible : " + (e.message || e));
+  }
 }
-function resume() { if (qr) { try { qr.resume(); } catch (e) {} } st.last = ""; }
+function resume() { if (qr) qr.resume(); st.last = ""; }
 
 async function onCode(code) {
   const now = Date.now();
@@ -84,7 +100,7 @@ async function onCode(code) {
   const cam = $("#cam"); if (cam) { cam.classList.add("hit"); setTimeout(() => cam.classList.remove("hit"), 700); }
   const box = $("#result"); if (!box) return;
   const batch = st.mode === "add" && st.batch;
-  if (qr && qr.isScanning && !batch) { try { qr.pause(true); } catch (e) {} }
+  if (qr && !batch) qr.pause();
   box.innerHTML = `<div class="panel"><div class="spinner"></div><div class="loading">Recherche de ${esc(code)}…</div></div>`;
   if (innerWidth < 900) box.scrollIntoView({ behavior: "smooth", block: "start" });
   try {
@@ -105,7 +121,9 @@ export function renderResult(box, res, { onDone } = {}) {
   const it = res.item || {}, est = res.estimate;
   const done = () => { box.innerHTML = ""; resume(); onDone && onDone(); if (innerWidth < 900) scrollTo({ top: 0, behavior: "smooth" }); };
   if (!res.found) {
-    box.innerHTML = `<div class="panel result"><h3>Code ${esc(it.barcode)}</h3><p class="muted" style="margin-top:0">Aucune base gratuite ne connaît ce code (fréquent pour les jouets et vieux jeux). Regarde les annonces, puis ajoute l'objet à la main.</p>
+    box.innerHTML = `<div class="panel result"><h3>Code ${esc(it.barcode)}</h3>${res.diag && Object.values(res.diag).filter((v) => v.startsWith("erreur")).length >= Object.values(res.diag).filter((v) => v !== "pas de clé").length - 1
+        ? `<p style="margin-top:0;color:var(--orange);font-weight:600">Ton serveur n'arrive pas à joindre les bases de données. Vérifie sa connexion à Internet : ⚙ Réglages → « Tester les sources ».</p>`
+        : `<p class="muted" style="margin-top:0">Aucune base gratuite ne connaît ce code (fréquent pour les jouets et vieux jeux). Regarde les annonces, puis ajoute l'objet à la main.</p>`}
       ${res.diag ? `<p class="muted" style="font-size:12.5px">Sources interrogées : ${Object.entries(res.diag).map(([k, v]) => `${esc(k)} — <b style="color:${v === "rien" ? "var(--muted)" : "var(--orange)"}">${esc(v)}</b>`).join(" · ")}</p>` : ""}
       ${linksHTML(quickLinks(it.barcode, ""))}
       <div class="value-card" style="margin-top:14px"><div class="lbl">Calcul de revente</div><div class="form" style="margin-top:10px;position:relative;z-index:1">

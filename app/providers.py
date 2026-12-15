@@ -506,25 +506,116 @@ def quick_links(query: str, category: str = "", game: str = ""):
 
 
 # ---------------------------------------------------------------- API haut niveau
+# ---------------------------------------------------------------- recherche web de secours (tous objets)
+BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+_NOISE = re.compile(r"(?i)^(amazon(\.fr)?|fnac|cultura|e\.?leclerc|decitre|babelio|rakuten|ebay|leboncoin|vinted|cdiscount|momox.*|recyclivre|label emma[uü]s|gibert.*|"
+                    r"chasse aux livres|abebooks|google (books|livres)|open library|carrefour|auchan|micromania|boulanger|darty|king jouet|joueclub|la grande récré|"
+                    r"philibert|bol\.com|walmart|target|ean.*|isbn.*|gtin.*|upc.*|code[- ]barre.*|barcode.*|prix.*|achat.*|acheter.*|livraison.*|neuf.*|occasion.*|"
+                    r"livre|livres|poche|broché|book|books|dvd|blu-?ray|jeux vidéo|jeu vidéo|jouets?|cd|vinyle|.*\.(com|fr|de|co\.uk|net|org))$")
+
+
+def _web_titles_to_name(titles, code):
+    from collections import Counter
+    names = []
+    for t in titles:
+        t = re.sub(r"\b\d{8,14}\b|\b\d{1,2}-\d{2}-\d{5,6}-[\dX]\b", " ", t)
+        parts = [re.sub(r":\s*$", "", p.split(": 97")[0]).strip(" .,;-–—|·") for p in re.split(r"\s+[-|–—·]\s+|\s*\|\s*", t)]
+        parts = [p for p in parts if len(p) >= 3 and not _NOISE.match(p) and not re.fullmatch(r"[\d\s\W]+", p)]
+        if parts:
+            names.append(parts)
+    if not names:
+        return None, None
+    norm_ = lambda s: re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
+    cnt = Counter(norm_(p[0]) for p in names)
+    best_key, _ = cnt.most_common(1)[0]
+    best = next(p for p in names if norm_(p[0]) == best_key)
+    # deuxième segment le plus fréquent (souvent l'auteur / la marque)
+    sub = Counter(norm_(p[1]) for p in names if len(p) > 1 and norm_(p[0]) == best_key)
+    second = ""
+    if sub:
+        k = sub.most_common(1)[0][0]
+        second = next(p[1] for p in names if len(p) > 1 and norm_(p[1]) == k)
+    return best[0], second
+
+
+async def web_identify(c, code):
+    """Cherche le code sur le web (DuckDuckGo, Bing) et en déduit le nom de l'objet : marche pour tout ce qui se vend."""
+    titles, errors = [], []
+    h = {"User-Agent": BROWSER_UA, "Accept": "text/html,application/xhtml+xml", "Accept-Language": "fr-FR,fr;q=0.9,en;q=0.6"}
+
+    async def ddg():
+        r = await c.get("https://html.duckduckgo.com/html/", params={"q": code, "kl": "fr-fr"}, headers=h, timeout=12)
+        return [html.unescape(re.sub(r"<[^>]+>", "", t)).strip() for t in re.findall(r'class="result__a"[^>]*>(.*?)</a>', r.text, re.S)]
+
+    async def bing():
+        r = await c.get("https://www.bing.com/search", params={"q": code, "setlang": "fr", "cc": "FR"}, headers=h, timeout=12)
+        return [html.unescape(re.sub(r"<[^>]+>", "", t)).strip() for t in re.findall(r"<h2[^>]*>\s*<a[^>]*>(.*?)</a>\s*</h2>", r.text, re.S)]
+
+    for res in await asyncio.gather(ddg(), bing(), return_exceptions=True):
+        if isinstance(res, list):
+            titles += res[:8]
+        else:
+            errors.append(type(res).__name__)
+    titles = [t for t in titles if t]
+    if not titles:
+        return None
+    name, second = _web_titles_to_name(titles, code)
+    if not name:
+        return None
+    blob = " ".join(titles)
+    cat_ = guess_category(blob)
+    if is_isbn(code):
+        low = blob.lower()
+        cat_ = "manga" if (any(p in low for p in MANGA_PUBLISHERS) or "manga" in low) else "bd" if any(p in low for p in BD_PUBLISHERS) else "livre"
+    return {"title": name, "subtitle": second if second and len(second) < 60 else "", "category": cat_, "source": "web", "barcode": code,
+            "extra": {"web_titles": titles[:6]}}
+
+
+async def _probe(coro):
+    try:
+        r = await coro
+        return r, ("trouvé" if r else "rien")
+    except Exception as e:
+        return None, f"erreur ({type(e).__name__})"
+
+
 async def identify_barcode(code: str):
-    code = re.sub(r"[^\dXx]", "", code)
+    code = re.sub(r"[^\dXx]", "", code).upper()
+    isbn = is_isbn(code)
+    diag = {}
     async with client() as c:
-        if is_isbn(code):
-            b = await books_by_isbn(c, code)
-            if b:
-                return b
-        music, upc, opf, eb = await asyncio.gather(
-            music_by_barcode(c, code), upcitemdb(c, code), openproductsfacts(c, code), ebay_identify(c, code))
-        # priorité : musique (fiable) > upcitemdb > eBay > openproductsfacts
-        best = None
-        if music and music.get("category") in ("cd", "vinyle"):
+        jobs = {"Livres": books_by_isbn(c, code)} if isbn else {}
+        if not isbn:
+            jobs["Musique (Discogs/MusicBrainz)"] = music_by_barcode(c, code)
+        jobs.update({"UPCitemdb": upcitemdb(c, code), "Open Products Facts": openproductsfacts(c, code), "eBay": ebay_identify(c, code)})
+        res = dict(zip(jobs, await asyncio.gather(*[_probe(j) for j in jobs.values()])))
+        for k, (r, s) in res.items():
+            if k == "Livres":
+                diag.update(LAST_DIAG.get(isbn_variants(code)[0], {"Livres": s}))
+            elif k == "eBay" and not services_status()["ebay"]:
+                diag[k] = "pas de clé"
+            else:
+                diag[k] = s
+        get = lambda k: res.get(k, (None, ""))[0]
+        best = get("Livres")
+        music = get("Musique (Discogs/MusicBrainz)")
+        if not best and music and music.get("category") in ("cd", "vinyle"):
             best = music
-        for cand in (upc, eb, opf, music):
+        for cand in (get("UPCitemdb"), get("eBay"), get("Open Products Facts"), music):
             if not best and cand:
                 best = cand
+        if not best:  # dernier recours : le web
+            best, s = await _probe(web_identify(c, code))
+            diag["Recherche web"] = s
+            if best and best["category"] in ("livre", "manga", "bd"):
+                more = await books_by_text(c, f"{best['title']} {best.get('subtitle', '')}".strip())
+                if more:
+                    m = more[0]
+                    for k in ("subtitle", "publisher", "year", "cover_url"):
+                        if m.get(k) and not best.get(k):
+                            best[k] = m[k]
         if best:
-            # si une autre source a une meilleure catégorie / image, on complète
-            for cand in (upc, eb, opf):
+            for cand in (get("UPCitemdb"), get("eBay"), get("Open Products Facts")):
                 if cand and best.get("category") == "autre" and cand.get("category") != "autre":
                     best["category"] = cand["category"]
                 if cand and not best.get("cover_url") and cand.get("cover_url"):
@@ -532,7 +623,50 @@ async def identify_barcode(code: str):
             if best.get("category") == "film":
                 best = await tmdb_enrich(c, best)
             best["barcode"] = code
-        return best
+    LAST_DIAG[code] = diag
+    return best
+
+
+# ---------------------------------------------------------------- diagnostic des sources (depuis le serveur)
+async def diagnostic():
+    tests = [
+        ("Open Library", "GET", "https://openlibrary.org/api/books", {"bibkeys": "ISBN:9782070422647", "format": "json", "jscmd": "data"}, {}, lambda r: "ISBN:9782070422647" in r.text),
+        ("Google Books", "GET", "https://www.googleapis.com/books/v1/volumes", {"q": "isbn:9782070422647", **({"key": cfg("GOOGLE_BOOKS_API_KEY")} if cfg("GOOGLE_BOOKS_API_KEY") else {})}, {}, lambda r: '"items"' in r.text),
+        ("BnF", "GET", "https://catalogue.bnf.fr/api/SRU", {"version": "1.2", "operation": "searchRetrieve", "query": 'bib.isbn all "9782070422647"', "recordSchema": "dublincore", "maximumRecords": "1"}, {"Accept": "application/xml"}, lambda r: "dc:title" in r.text),
+        ("MusicBrainz", "GET", "https://musicbrainz.org/ws/2/release/", {"query": "barcode:724384960650", "fmt": "json"}, {}, lambda r: '"releases"' in r.text and '"count":0' not in r.text),
+        ("UPCitemdb", "GET", "https://api.upcitemdb.com/prod/trial/lookup", {"upc": "045496590420"}, {}, lambda r: '"items"' in r.text and '"items":[]' not in r.text),
+        ("Open Products Facts", "GET", "https://world.openproductsfacts.org/api/v2/product/3017620422003.json", {}, {}, lambda r: r.status_code < 500),
+        ("DuckDuckGo", "GET", "https://html.duckduckgo.com/html/", {"q": "9782070422647"}, {"User-Agent": BROWSER_UA}, lambda r: "result__a" in r.text),
+        ("Bing", "GET", "https://www.bing.com/search", {"q": "9782070422647"}, {"User-Agent": BROWSER_UA}, lambda r: "<h2" in r.text),
+        ("TCGdex (Pokémon)", "GET", "https://api.tcgdex.net/v2/fr/cards", {"name": "dracaufeu", "pagination:itemsPerPage": "1"}, {}, lambda r: '"id"' in r.text),
+        ("Scryfall (Magic)", "GET", "https://api.scryfall.com/cards/named", {"fuzzy": "lightning bolt"}, {}, lambda r: '"name"' in r.text),
+    ]
+    if cfg("DISCOGS_TOKEN"):
+        tests.append(("Discogs", "GET", "https://api.discogs.com/database/search", {"barcode": "724384960650"}, {"Authorization": f"Discogs token={cfg('DISCOGS_TOKEN')}"}, lambda r: '"results"' in r.text))
+
+    async def one(c, t):
+        name, method, url, params, hdr, check = t
+        import time as _t
+        t0 = _t.time()
+        try:
+            r = await c.request(method, url, params=params, headers=hdr, timeout=15)
+            ok = r.status_code < 400 and check(r)
+            return {"name": name, "ok": ok, "status": r.status_code, "ms": int((_t.time() - t0) * 1000),
+                    "detail": "OK" if ok else (f"HTTP {r.status_code}" + (" (quota / trop de requêtes)" if r.status_code == 429 else " (accès refusé)" if r.status_code in (401, 403) else "") if r.status_code >= 400 else "répond, mais résultat inattendu")}
+        except Exception as e:
+            return {"name": name, "ok": False, "status": 0, "ms": int((_t.time() - t0) * 1000), "detail": f"injoignable ({type(e).__name__})"}
+
+    async with client() as c:
+        out = await asyncio.gather(*[one(c, t) for t in tests])
+        if services_status()["ebay"]:
+            try:
+                tok = await ebay_token(c)
+                out.append({"name": "eBay", "ok": bool(tok), "status": 200 if tok else 401, "ms": 0, "detail": "OK" if tok else "clés refusées"})
+            except Exception as e:
+                out.append({"name": "eBay", "ok": False, "status": 0, "ms": 0, "detail": f"erreur ({type(e).__name__})"})
+        else:
+            out.append({"name": "eBay", "ok": False, "status": 0, "ms": 0, "detail": "pas de clé (facultatif, conseillé pour les prix)"})
+    return out
 
 
 async def search_text(q: str, category: str = ""):

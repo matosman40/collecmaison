@@ -21,7 +21,8 @@ from . import cards, catalog, config, db, enrich, komga, providers, tunnel
 from .config import get as cfg
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
-VERSION = "2.0.0"
+VERSION = "2.1.0"
+BUILD = os.environ.get("BUILD_SHA", "")[:7]
 
 app = FastAPI(title="CollecMaison", version=VERSION)
 db.init()
@@ -114,7 +115,7 @@ async def health():
 @app.get("/api/meta")
 async def meta():
     return {
-        "version": VERSION, "categories": catalog.CATEGORIES, "conditions": catalog.CONDITIONS_GENERAL,
+        "version": VERSION + (f" ({BUILD})" if BUILD else ""), "categories": catalog.CATEGORIES, "conditions": catalog.CONDITIONS_GENERAL,
         "conditions_cards": catalog.CONDITIONS_CARDS, "completeness": catalog.COMPLETENESS,
         "statuses": catalog.STATUSES, "card_games": catalog.CARD_GAMES,
         "services": providers.services_status(), "auth": bool(cfg("APP_PASSWORD")),
@@ -494,7 +495,7 @@ async def lookup_barcode(code: str, condition: str = "", asked: float | None = N
         c.execute("INSERT INTO scans(query,title,category,cover_url,market_value,asked_price) VALUES (?,?,?,?,?,?)",
                   (code, found.get("title", ""), found.get("category", ""), found.get("cover_url", ""),
                    (est or {}).get("market", {}).get("median") if est and est.get("market") else None, asked))
-    diag = providers.LAST_DIAG.get(providers.isbn_variants(code)[0]) if providers.is_isbn(code) else None
+    diag = providers.LAST_DIAG.get(code.upper())
     return {"found": bool(found.get("title")), "item": found, "owned": owned, "estimate": est, "diag": diag}
 
 
@@ -927,3 +928,8 @@ async def komga_progress(book_id: str, request: Request):
 @app.get("/api/tunnel")
 async def tunnel_status():
     return await tunnel.status()
+
+
+@app.get("/api/diagnostic")
+async def diagnostic():
+    return {"version": VERSION, "build": BUILD, "results": await providers.diagnostic()}

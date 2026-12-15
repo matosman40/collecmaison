@@ -52,12 +52,22 @@ export async function viewSettings() {
   const ks = await api("/api/komga/status").catch(() => ({}));
   v.innerHTML = `<div class="page-head"><div><h1>Réglages</h1><div class="sub">Tout est gratuit. Les clés restent sur ton serveur.</div></div></div>
     <div class="panel"><h3>📱 Accès depuis le téléphone</h3><div id="pa"><div class="spinner"></div></div></div>
+    <div class="panel"><div class="row" style="margin-bottom:10px"><h3 class="grow" style="margin:0">🩺 Sources de données</h3><button class="btn sm" id="diag">Tester les sources</button></div>
+      <p class="muted" style="font-size:13px;margin:0" id="diag-out">Vérifie, depuis ton serveur, que chaque base (livres, musique, objets, cartes, recherche web) répond bien.</p></div>
     <form id="sf">${groups.map((g) => `<div class="panel"><h3>${esc(g)}${g === "Komga" ? ` · <span class="${ks.ok ? "ok" : "ko"}" style="text-transform:none;letter-spacing:0">${ks.ok ? `✓ relié (${(ks.libraries || []).length} bibliothèque${(ks.libraries || []).length > 1 ? "s" : ""})` : ks.configured ? "✗ ne répond pas" : "non configuré"}</span>` : ""}</h3>
       <div class="form">${settings.filter((s) => s.group === g).map((s) => `<div class="field ${s.help && s.help.length > 60 ? "full" : ""}"><label>${esc(s.label)}${s.set ? ' <span class="ok">✓</span>' : ""}</label>
         <input class="input" name="${s.key}" ${s.secret ? 'type="password" autocomplete="new-password"' : ""} value="${esc(s.value)}" placeholder="${s.from_env ? "défini dans docker-compose" : ""}">
         ${s.help ? `<div class="help">${esc(s.help)}</div>` : ""}</div>`).join("")}</div></div>`).join("")}
       <div class="btns" style="position:sticky;bottom:calc(var(--nav-h) + var(--safe-b) + 8px)"><button class="btn primary">Enregistrer</button></div></form>
     <div class="panel" style="margin-top:14px"><h3>À propos</h3><p class="muted" style="margin:0;font-size:14px">CollecMaison v${esc(S.meta.version)} · <a href="https://github.com/matosman40/collecmaison" target="_blank">github.com/matosman40/collecmaison</a>${S.meta.auth ? ` · <a href="/logout">Se déconnecter</a>` : ""}</p></div>`;
+  $("#diag").onclick = async (e) => {
+    e.target.disabled = true; e.target.textContent = "Test en cours…";
+    try {
+      const d = await api("/api/diagnostic");
+      $("#diag-out").outerHTML = `<div class="list" id="diag-out">${d.results.map((r) => `<div class="svc"><span>${r.ok ? "✅" : "⚠️"} ${esc(r.name)}</span><span class="${r.ok ? "ok" : "ko"}" style="text-align:right">${esc(r.detail)}${r.ms ? ` · ${r.ms} ms` : ""}</span></div>`).join("")}</div>`;
+    } catch (err) { toast(err.message); }
+    e.target.disabled = false; e.target.textContent = "Relancer le test";
+  };
   phoneAccessHTML().then((h) => { const el = $("#pa"); if (el) { el.innerHTML = h; bindCopy(el); } });
   $("#sf").onsubmit = async (e) => {
     e.preventDefault();

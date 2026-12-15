@@ -30,3 +30,4 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ghcr.io/${{ github.repository_owner }}/collecmaison:latest
+          build-args: BUILD_SHA=${{ github.sha }}

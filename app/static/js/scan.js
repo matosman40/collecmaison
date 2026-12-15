@@ -153,7 +153,7 @@ export function renderResult(box, res, { onDone } = {}) {
     const upd = () => ($("#vd", box).innerHTML = verdictHTML(+$("#seen", box).value.replace(",", "."), +$("#ask", box).value.replace(",", ".")));
     $("#ask", box).oninput = upd; $("#seen", box).oninput = upd;
     $("#r-next", box).onclick = done;
-    $("#r-add", box).onclick = () => openItemSheet({ barcode: it.barcode, category: "autre" }, { onSaved: done });
+    $("#r-add", box).onclick = () => openItemSheet({ barcode: it.barcode, category: it.category || "autre" }, { onSaved: done });
     return;
   }
   const c = it.category || "autre";
@@ -201,7 +201,7 @@ function drawText() {
   const box = $("#tab-body");
   box.innerHTML = `<div class="scan-grid"><div class="sticky">${modeHTML()}
     <form class="row" id="tf"><div class="search" style="flex:1">${ic("search")}<input class="input" id="tq" placeholder="Titre, auteur, artiste, film…" autocomplete="off"></div><button class="btn primary">Chercher</button></form>
-    <div class="chips" id="tcat" style="margin-top:12px">${[["", "Tout"], ["livre", "📚 Livres"], ["manga", "🗾 Mangas"], ["cd", "💿 Musique"], ["film", "🎬 Films"]].map(([k, l], i) => `<span class="chip ${i ? "" : "on"}" data-v="${k}">${l}</span>`).join("")}</div>
+    <div class="chips" id="tcat" style="margin-top:12px">${[["", "Tout"], ["livre", "📚 Livres"], ["manga", "🗾 Mangas"], ["livre_enfant", "🧒 Enfants"], ["cd", "💿 Musique"], ["film", "🎬 Films"]].map(([k, l], i) => `<span class="chip ${i ? "" : "on"}" data-v="${k}">${l}</span>`).join("")}</div>
     <p class="muted" style="font-size:13px">Pour un jeu, un jouet, un LEGO ou un jeu de société sans code-barres : tape son nom, puis « Estimer tel quel ».</p></div>
     <div id="result"></div></div>`;
   bindMode(box);

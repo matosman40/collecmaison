@@ -1,4 +1,5 @@
 // Fiche objet + formulaire (champs adaptés à chaque type d'objet)
+import { spineHTML, tintSpines } from "./spines.js";
 import { $, $$, S, api, esc, eur, toast, sheet, closeSheet, ic, cat, condsFor, condLabel, condClass, complLabel, statusLabel, coverSrc, coefFor,
   pickerHTML, bindPicker, chartSVG, linksHTML, quickLinks, searchQueryFor, trioHTML, shapeFor, tilt, shrink, lightbox, round2, view } from "./core.js";
 
@@ -139,6 +140,10 @@ export async function viewItem(id) {
       <div class="panel"><h3>Informations</h3><dl class="kv">${kv.map(([k, val]) => `<dt>${k}</dt><dd>${val}</dd>`).join("")}</dl></div>
       ${x.tracklist ? `<div class="panel"><h3>Titres</h3><div class="tracklist">${esc(x.tracklist)}</div></div>` : ""}
       ${it.notes ? `<div class="panel"><h3>Mes notes</h3><div class="resume">${esc(it.notes)}</div></div>` : ""}
+      ${["livre", "manga", "bd", "livre_enfant", "livre_bebe", "magazine", "cd", "vinyle", "film", "jeu_video"].includes(c) ? `<div class="panel"><h3>Tranche (vue « Tranches » de la bibliothèque)</h3>
+        <div class="spine-preview" id="sp-prev"><div class="spine-row" style="padding:0">${spineHTML(it, 1.3)}</div>
+          <div><p class="muted" style="margin:0 0 10px;font-size:13px">${(it.extra || {}).spine ? "Photo de la vraie tranche." : "Dessinée d'après la couverture. Pour la vraie, photographie la tranche du livre (bien droite, cadrée serré)."}</p>
+          <div class="row"><label class="btn sm">📷 Photo de la tranche<input type="file" accept="image/*" capture="environment" hidden id="sp-in"></label>${(it.extra || {}).spine ? `<button class="btn sm ghost" id="sp-del">Revenir à la tranche dessinée</button>` : ""}</div></div></div></div>` : ""}
       <div class="panel"><h3>Photos de mon exemplaire</h3><div class="photos" id="photos">
         ${it.photos.map((p) => `<div class="ph"><img src="/media/photos/${encodeURIComponent(p.filename)}" loading="lazy"><button data-pid="${p.id}" title="Supprimer">✕</button></div>`).join("")}
         <label class="add">📸<br>Ajouter<input type="file" accept="image/*" multiple hidden id="ph-in"></label></div></div>
@@ -178,6 +183,15 @@ export async function viewItem(id) {
       <div class="btns" style="margin-top:14px"><button class="btn ghost" onclick="closeSheet()">Annuler</button><button class="btn danger" id="del-ok">Supprimer</button></div>`);
     $("#del-ok", sh).onclick = async () => { await api(`/api/items/${id}`, { method: "DELETE" }); closeSheet(); toast("Supprimé"); window.dispatchEvent(new Event("cm:changed")); location.hash = "#/biblio"; };
   };
+  tintSpines(document);
+  const spIn = $("#sp-in");
+  if (spIn) spIn.onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    toast("Envoi de la tranche…");
+    const fd = new FormData(); fd.append("file", await shrink(f), "spine.jpg");
+    try { await api(`/api/items/${id}/spine`, { method: "POST", body: fd }); window.dispatchEvent(new Event("cm:changed")); reload(); } catch (err) { toast(err.message); }
+  };
+  const spDel = $("#sp-del"); if (spDel) spDel.onclick = async () => { await api(`/api/items/${id}/spine`, { method: "DELETE" }); window.dispatchEvent(new Event("cm:changed")); reload(); };
   $("#ph-in").onchange = async (e) => {
     const files = [...e.target.files];
     for (const [i, f] of files.entries()) {

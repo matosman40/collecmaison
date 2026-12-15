@@ -194,7 +194,7 @@ async def _boardgame(c, it):
     return out, extra
 
 
-HANDLERS = {"livre": _books, "manga": _books, "bd": _books, "cd": _music, "vinyle": _music, "film": _film,
+HANDLERS = {"livre": _books, "manga": _books, "bd": _books, "livre_enfant": _books, "livre_bebe": _books, "cd": _music, "vinyle": _music, "film": _film,
             "lego": _lego, "jeu_societe": _boardgame}
 
 

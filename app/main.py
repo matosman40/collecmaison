@@ -21,7 +21,7 @@ from . import cards, catalog, config, db, enrich, komga, providers, tunnel
 from .config import get as cfg
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
-VERSION = "2.4.0"
+VERSION = "2.5.0"
 BUILD = os.environ.get("BUILD_SHA", "")[:7]
 
 app = FastAPI(title="CollecMaison", version=VERSION)
@@ -308,6 +308,41 @@ async def duplicate_item(item_id: int):
         cols = ",".join(d.keys())
         cur = c.execute(f"INSERT INTO items ({cols}) VALUES ({','.join('?' * len(d))})", list(d.values()))
         return _item_full(c, cur.lastrowid)
+
+
+@app.post("/api/items/{item_id}/spine")
+async def add_spine(item_id: int, file: UploadFile = File(...)):
+    """Photo de la vraie tranche d'un livre : elle remplace la tranche dessinée automatiquement."""
+    content = await file.read()
+    if len(content) > 25 * 1024 * 1024:
+        raise HTTPException(413, "Photo trop lourde (25 Mo max)")
+    name = f"{item_id}_spine_{uuid.uuid4().hex[:8]}.jpg"
+    with open(os.path.join(db.PHOTOS_DIR, name), "wb") as f:
+        f.write(content)
+    with db.connect() as c:
+        it = db.row_to_dict(c.execute("SELECT extra FROM items WHERE id=?", (item_id,)).fetchone())
+        if not it:
+            raise HTTPException(404)
+        extra = it["extra"] or {}
+        old = extra.get("spine")
+        extra["spine"] = name
+        c.execute("UPDATE items SET extra=? WHERE id=?", (json.dumps(extra, ensure_ascii=False), item_id))
+        if old:
+            try:
+                os.remove(os.path.join(db.PHOTOS_DIR, os.path.basename(old)))
+            except OSError:
+                pass
+        return _item_full(c, item_id)
+
+
+@app.delete("/api/items/{item_id}/spine")
+async def del_spine(item_id: int):
+    with db.connect() as c:
+        it = db.row_to_dict(c.execute("SELECT extra FROM items WHERE id=?", (item_id,)).fetchone())
+        extra = (it or {}).get("extra") or {}
+        if extra.pop("spine", None):
+            c.execute("UPDATE items SET extra=? WHERE id=?", (json.dumps(extra, ensure_ascii=False), item_id))
+    return {"ok": True}
 
 
 @app.post("/api/items/{item_id}/photos")
@@ -617,7 +652,7 @@ async def import_backup(file: UploadFile = File(...)):
 
 
 # ---------------------------------------------------------------- bibliothèque (étagères) & Komga
-BOOKISH = ("manga", "bd", "livre")
+BOOKISH = ("manga", "bd", "livre", "livre_enfant", "livre_bebe", "magazine")
 
 
 def _series_key(it):
@@ -797,7 +832,7 @@ async def komga_series(library_id: str = "", search: str = "", page: int = 0, si
         raise HTTPException(400, "Komga non configuré")
     res = await komga.list_series(library_id, search, page, size)
     with db.connect() as c:
-        rows = [dict(r) for r in c.execute("SELECT title, volume FROM items WHERE category IN ('manga','bd','livre') AND status IN ('owned','for_sale')")]
+        rows = [dict(r) for r in c.execute("SELECT title, volume FROM items WHERE category IN ('manga','bd','livre','livre_enfant','livre_bebe','magazine') AND status IN ('owned','for_sale')")]
     for s in res["items"]:
         vols = {komga.vol_number(r["volume"]) for r in rows if komga.same_series(r["title"], s["title"])}
         s["physical"] = len(vols) if vols else 0
@@ -809,7 +844,7 @@ async def komga_series_detail(series_id: str):
     s, books = await komga.series_detail(series_id)
     with db.connect() as c:
         rows = [db.row_to_dict(r) for r in c.execute(
-            "SELECT * FROM items WHERE category IN ('manga','bd','livre') AND status IN ('owned','for_sale','wishlist')")]
+            "SELECT * FROM items WHERE category IN ('manga','bd','livre','livre_enfant','livre_bebe') AND status IN ('owned','for_sale','wishlist')")]
     items = [r for r in rows if komga.same_series(r["title"], s["title"])]
     return _tome_map(items, s, books)
 

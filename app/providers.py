@@ -25,6 +25,11 @@ from .config import get as cfg
 MANGA_PUBLISHERS = ["glénat", "glenat", "kana", "pika", "ki-oon", "kioon", "kurokawa", "tonkam", "kazé", "kaze",
                     "panini manga", "soleil manga", "akata", "doki-doki", "meian", "mangetsu", "noeve", "kbooks",
                     "vega", "delcourt/tonkam", "crunchyroll", "hana", "taifu", "black box", "nobi nobi"]
+KIDS_PUBLISHERS = ["nathan", "gallimard jeunesse", "hachette jeunesse", "hachette enfants", "école des loisirs", "ecole des loisirs", "bayard jeunesse", "fleurus",
+                   "auzou", "milan", "père castor", "pere castor", "flammarion jeunesse", "casterman jeunesse", "lito", "usborne", "deux coqs d'or", "gautier-languereau",
+                   "albin michel jeunesse", "pocket jeunesse", "rageot", "kaléidoscope", "mango jeunesse", "larousse jeunesse", "piccolia", "grund jeunesse", "lipstick"]
+KIDS_WORDS = ["jeunesse", "juvenile", "children", "album jeunesse", "t'choupi", "tchoupi", "petit ours brun", "p'tit loup", "trotro", "peppa", "mes p'tits", "première lecture", "premières lectures"]
+BABY_WORDS = ["tout-carton", "tout carton", "board book", "cartonné", "livre bain", "livre de bain", "livre tissu", "imagier", "à toucher", "mes premiers", "bébé", "baby", "sonore", "0-3 ans", "dès 6 mois", "dès 1 an"]
 BD_PUBLISHERS = ["dupuis", "dargaud", "casterman", "le lombard", "lombard", "soleil", "bamboo", "delcourt",
                  "urban comics", "panini comics", "futuropolis", "glénat bd", "fluide glacial", "rue de sèvres"]
 
@@ -55,6 +60,25 @@ def clean_title(t: str) -> str:
 
 
 # ---------------------------------------------------------------- livres
+def book_category(txt: str, pages: int = 0) -> str:
+    t = (txt or "").lower()
+    if any(p in t for p in MANGA_PUBLISHERS) or "manga" in t:
+        return "manga"
+    if any(w in t for w in BABY_WORDS) or (0 < pages <= 16 and any(p in t for p in KIDS_PUBLISHERS)):
+        return "livre_bebe"
+    if any(w in t for w in KIDS_WORDS) or any(p in t for p in KIDS_PUBLISHERS):
+        return "livre_enfant"
+    if any(p in t for p in BD_PUBLISHERS) or "comic" in t or "bande dessinée" in t or "bandes dessinées" in t:
+        return "bd"
+    return "livre"
+
+
+def is_periodical(code: str) -> bool:
+    """EAN des magazines : 977 (ISSN), 377 (presse française, codes Presstalis / MLP)."""
+    c = re.sub(r"\D", "", code)
+    return len(c) in (13, 15, 18) and (c.startswith("977") or c.startswith("377"))
+
+
 def isbn_variants(code: str):
     """Renvoie (isbn13, isbn10) à partir d'un ISBN-10 ou -13."""
     c = re.sub(r"[^\dX]", "", code.upper())
@@ -202,13 +226,8 @@ async def books_by_isbn(c, isbn):
     big = await _cover_for(c, isbn13, isbn10)
     if big:
         res["cover_url"] = big
-    txt = f"{res.get('publisher', '')} {res.get('_subjects', '')} {res.get('title', '')}".lower()
-    if any(p in txt for p in MANGA_PUBLISHERS) or "manga" in txt:
-        res["category"] = "manga"
-    elif any(p in txt for p in BD_PUBLISHERS) or "comic" in txt or "bande dessinée" in txt or "bandes dessinées" in txt:
-        res["category"] = "bd"
-    else:
-        res["category"] = "livre"
+    txt = f"{res.get('publisher', '')} {res.get('_subjects', '')} {res.get('title', '')} {res.get('extra', {}).get('genres', '')}".lower()
+    res["category"] = book_category(txt, int(res.get("extra", {}).get("pages") or 0))
     for t in [res["title"]] + [f["title"] for f in found[1:]]:  # le n° de tome est souvent dans le titre d'une seule source
         m = re.search(r"(?:tome|t\.|vol\.?|volume)\s*(\d+)", t, re.I) or re.search(r"\b(\d{1,3})$", t)
         if m:
@@ -232,7 +251,7 @@ async def books_by_text(c, q):
                 "publisher": v.get("publisher", ""), "year": (v.get("publishedDate") or "")[:4],
                 "cover_url": (v.get("imageLinks") or {}).get("thumbnail", "").replace("http://", "https://"),
                 "barcode": ids.get("ISBN_13", ids.get("ISBN_10", "")), "source": "googlebooks",
-                "category": "manga" if any(p in (v.get("publisher") or "").lower() for p in MANGA_PUBLISHERS) else "livre",
+                "category": book_category(f"{v.get('publisher', '')} {' '.join(v.get('categories', []))} {v.get('title', '')}", v.get("pageCount") or 0),
             })
     except Exception:
         pass
@@ -499,7 +518,7 @@ def quick_links(query: str, category: str = "", game: str = ""):
         links.insert(0, {"id": "cardmarket", "label": "Cardmarket", "url": f"https://www.cardmarket.com/fr/{g}/Products/Search?searchString={q}"})
     elif category in ("cd", "vinyle"):
         links.append({"id": "discogs", "label": "Discogs", "url": f"https://www.discogs.com/fr/search/?q={q}&type=all"})
-    elif category in ("livre", "manga", "bd", "film", "jeu_video", "cd"):
+    elif category in ("livre", "manga", "bd", "livre_enfant", "livre_bebe", "film", "jeu_video", "cd"):
         links.append({"id": "momox", "label": "Momox (rachat)", "url": f"https://www.momox.fr/offer/{q}" if query.isdigit() else f"https://www.momox-shop.fr/angebote?searchparam={q}"})
     links.append({"id": "rakuten", "label": "Rakuten", "url": f"https://fr.shopping.rakuten.com/search/{q}"})
     return links
@@ -566,7 +585,7 @@ async def web_identify(c, code):
     cat_ = guess_category(blob)
     if is_isbn(code):
         low = blob.lower()
-        cat_ = "manga" if (any(p in low for p in MANGA_PUBLISHERS) or "manga" in low) else "bd" if any(p in low for p in BD_PUBLISHERS) else "livre"
+        cat_ = book_category(low)
     return {"title": name, "subtitle": second if second and len(second) < 60 else "", "category": cat_, "source": "web", "barcode": code,
             "extra": {"web_titles": titles[:6]}}
 
@@ -607,14 +626,23 @@ async def identify_barcode(code: str):
         if not best:  # dernier recours : le web
             best, s = await _probe(web_identify(c, code))
             diag["Recherche web"] = s
-            if best and best["category"] in ("livre", "manga", "bd"):
+            if best and best["category"] in ("livre", "manga", "bd", "livre_enfant", "livre_bebe"):
                 more = await books_by_text(c, f"{best['title']} {best.get('subtitle', '')}".strip())
                 if more:
                     m = more[0]
                     for k in ("subtitle", "publisher", "year", "cover_url"):
                         if m.get(k) and not best.get(k):
                             best[k] = m[k]
+        if is_periodical(code):  # un magazine reste un magazine, quel que soit le nom trouvé
+            if best:
+                best["category"] = "magazine"
+            else:
+                best = {"title": "", "category": "magazine", "source": "", "barcode": code}
         if best:
+            if best.get("category") == "magazine":
+                m = re.search(r"(?:n[°o.]?|numéro|#)\s*(\d+)", best.get("title", ""), re.I)
+                if m and not best.get("volume"):
+                    best["volume"] = m.group(1)
             for cand in (get("UPCitemdb"), get("eBay"), get("Open Products Facts")):
                 if cand and best.get("category") == "autre" and cand.get("category") != "autre":
                     best["category"] = cand["category"]
@@ -672,7 +700,7 @@ async def diagnostic():
 async def search_text(q: str, category: str = ""):
     async with client() as c:
         tasks = []
-        if category in ("", "livre", "manga", "bd"):
+        if category in ("", "livre", "manga", "bd", "livre_enfant", "livre_bebe"):
             tasks.append(books_by_text(c, q))
         if category in ("", "cd", "vinyle"):
             tasks.append(music_by_text(c, q))

@@ -2,6 +2,7 @@
 import { $, $$, S, api, esc, eur, toast, sheet, closeSheet, ic, cat, condShort, condClass, condLabel, coverSrc, statusLabel, complLabel,
   shapeFor, imgOr, allConds, debounce, trioHTML, view } from "./core.js";
 import { renderKomgaHome } from "./reading.js";
+import { spineHTML, tintSpines } from "./spines.js";
 
 const store = {
   get(k, d) { try { const v = localStorage.getItem("cm." + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -14,7 +15,7 @@ export const L = {
   tsort: store.get("tsort", { key: "title", asc: true }),
 };
 
-const BOOKISH = ["manga", "bd", "livre"];
+const BOOKISH = ["manga", "bd", "livre", "livre_enfant", "livre_bebe", "magazine"];
 const norm = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
 // ------------------------------------------------------------ vue principale
@@ -27,6 +28,7 @@ export async function viewLibrary() {
       <div class="search">${ic("search")}<input class="input" id="lq" type="search" placeholder="Titre, auteur, série, code, rangement…" value="${esc(L.q)}"></div>
       <div class="seg icons ${L.source === "komga" ? "hidden" : ""}" id="mode">
         <button data-v="shelves" class="${L.mode === "shelves" ? "on" : ""}" title="Étagères">${ic("shelves")}<span class="lb">Étagères</span></button>
+        <button data-v="spines" class="${L.mode === "spines" ? "on" : ""}" title="Tranches">${ic("spines")}<span class="lb">Tranches</span></button>
         <button data-v="gallery" class="${L.mode === "gallery" ? "on" : ""}" title="Galerie">${ic("grid")}<span class="lb">Galerie</span></button>
         <button data-v="table" class="${L.mode === "table" ? "on" : ""}" title="Tableau">${ic("table")}<span class="lb">Tableau</span></button></div>
       <button class="ibtn ${L.showFilters ? "on" : ""} ${L.source === "komga" ? "hidden" : ""}" id="tglf" title="Filtres">${ic("filter", 'style="width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.9"')}</button>
@@ -136,6 +138,7 @@ function draw() {
     return;
   }
   if (L.mode === "table") return drawTable(body);
+  if (L.mode === "spines") return drawSpines(body);
   const visible = shelves.map((s) => ({ ...s, groups: sortGroups(s.groups.filter((g) => matchGroup(g, ibg))) })).filter((s) => s.groups.length);
   if (!visible.length) { body.innerHTML = `<div class="empty"><div class="e">🔍</div><h3>Rien trouvé</h3>Essaie un autre mot ou retire des filtres.</div>`; return; }
   if (L.mode === "gallery") {
@@ -166,7 +169,7 @@ export function bookHTML(g, i = 0) {
 
 // ------------------------------------------------------------ « prendre un livre » sur l'étagère
 let picking = null;
-export async function pickBook(bookEl, g) {
+export async function pickBook(bookEl, g, opt = {}) {
   if (!g || picking) return;
   const series = BOOKISH.includes(g.category) && (g.count > 1 || g.komga || g.digital_only);
   const src = g.cover;
@@ -188,7 +191,11 @@ export async function pickBook(bookEl, g) {
   picking = { bookEl, fly, slot, panel, bg, close };
   const dx = from.left - to.left, dy = from.top - to.top, sx = from.width / to.width, sy = from.height / to.height;
   requestAnimationFrame(() => { bg.classList.add("show"); panel.classList.add("show"); });
-  const anim = fly.animate([
+  const anim = fly.animate(opt.spine ? [
+    { transform: `translate(${dx + (from.width - to.width) / 2}px, ${dy}px) scale(${from.height / to.height}) rotateY(84deg)`, boxShadow: "6px 6px 14px rgba(0,0,0,.5)" },
+    { transform: `translate(${dx * 0.6}px, ${dy * 0.6 - 30}px) scale(${(from.height / to.height + 1) / 2}) rotateY(40deg)`, offset: 0.4 },
+    { transform: "none", boxShadow: "0 30px 70px rgba(0,0,0,.65)" },
+  ] : [
     { transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`, boxShadow: "6px 6px 14px rgba(0,0,0,.5)" },
     { transform: `translate(${dx * 0.45}px, ${dy * 0.45 - 40}px) scale(${(sx + 1) / 2 * 1.05}) rotateY(-28deg) rotateZ(-2deg)`, offset: 0.45 },
     { transform: "none", boxShadow: "0 30px 70px rgba(0,0,0,.65)" },
@@ -365,3 +372,40 @@ function drawTable(body) {
   }
 }
 export function invalidateLibrary() { L.data = null; L.items = null; }
+
+// ------------------------------------------------------------ vue « tranches » : les livres rangés comme sur une vraie étagère
+function drawSpines(body) {
+  const items = tableRows().filter((i) => i.status !== "wishlist");
+  if (!items.length) { body.innerHTML = `<div class="empty"><div class="e">🔍</div><h3>Rien trouvé</h3></div>`; return; }
+  const key = (i) => `${norm(i.title).replace(/\b(tome|t|vol)\b\.?\s*\d+/g, "")}|${String(parseFloat(i.volume) || 0).padStart(5, "0")}`;
+  const by = {};
+  for (const it of items) (by[it.category] ||= []).push(it);
+  const cats = S.meta.categories.filter((c) => by[c.id]);
+  const scale = innerWidth >= 760 ? 1.25 : 1;
+  body.innerHTML = cats.map((c) => {
+    const list = by[c.id].sort((a, b) => (key(a) < key(b) ? -1 : 1));
+    return `<section class="shelf spines-shelf" data-cat="${c.id}"><div class="shelf-head"><h2><span class="ic">${c.icon}</span>${esc(c.label)}</h2><span class="meta">${list.length}</span></div>
+      <div class="spine-pack">${list.map((it) => spineHTML(it, scale)).join("")}</div></section>`;
+  }).join("");
+  // on range les tranches en rangées de la largeur de l'étagère, chacune posée sur sa planche
+  const pack = () => {
+    $$(".spine-pack", body).forEach((p) => {
+      const sp = $$(".spine", p), max = p.parentElement.clientWidth - 28;
+      if (!sp.length) return;
+      const rows = []; let cur = [], wsum = 0;
+      for (const s of sp) { const ww = s.offsetWidth + 2; if (cur.length && wsum + ww > max) { rows.push(cur); cur = []; wsum = 0; } cur.push(s); wsum += ww; }
+      if (cur.length) rows.push(cur);
+      p.innerHTML = "";
+      rows.forEach((r) => { const row = document.createElement("div"); row.className = "spine-row"; r.forEach((s) => row.append(s)); p.append(row, Object.assign(document.createElement("div"), { className: "wood" })); });
+    });
+    tintSpines(body);
+  };
+  requestAnimationFrame(pack);
+  clearTimeout(drawSpines.t);
+  onresize = () => { clearTimeout(drawSpines.t); drawSpines.t = setTimeout(() => L.mode === "spines" && $(".spine-pack") && drawSpines(body), 250); };
+  body.onclick = (e) => {
+    const s = e.target.closest(".spine"); if (!s) return;
+    const it = items.find((i) => i.id === +s.dataset.id);
+    pickBook(s, { key: `item-${it.id}`, category: it.category, title: it.title, cover: coverSrc(it), count: 1, qty: it.quantity, item_id: it.id }, { spine: true });
+  };
+}

@@ -33,8 +33,9 @@ export async function viewReader(bookId) {
     : /VERTICAL/.test(b.reading_direction || "") ? "vertical" : /LEFT_TO_RIGHT/.test(b.reading_direction || "") ? "ltr" : "rtl";
   const all = load();
   const P = { mode: auto, double: false, panels: false, overview: true, fit: "screen", ...(all.default || {}), ...(all[b.series_id] || {}) };
-  if (!all[b.series_id]) P.mode = auto;
-  const persist = () => { all[b.series_id] = { mode: P.mode, double: P.double, panels: P.panels }; all.default = { fit: P.fit, overview: P.overview }; saveAll(all); };
+  if (!all[b.series_id]?.mode) P.mode = auto;
+  const persist = () => { all[b.series_id] = { mode: P.mode, double: P.double, panels: P.panels };
+    if (P.mode === auto) delete all[b.series_id].mode; all.default = { fit: P.fit, overview: P.overview }; saveAll(all); };
 
   let page = b.completed || !b.page ? 1 : Math.min(b.page, total);
   let panelIdx = -1;               // -1 = vue d'ensemble de la page
@@ -48,7 +49,7 @@ export async function viewReader(bookId) {
     <div class="zone l" data-z="l"></div><div class="zone c" data-z="c"></div><div class="zone r" data-z="r"></div>
     <div class="ui top"><button class="ibtn" id="r-back">${ic("back", 'style="width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2"')}</button>
       <div class="ttl"><b>${esc(b.series_title || b.title)}</b><span>Tome ${esc(b.number || "?")}</span></div>
-      <button class="ibtn" id="r-full" title="Plein écran">⛶</button><button class="ibtn" id="r-panels" title="Vignette par vignette">▦</button><button class="ibtn" id="r-set" title="Mode de lecture">Aa</button></div>
+      <button class="ibtn" id="r-full" title="Plein écran">⛶</button><button class="ibtn" id="r-panels" title="Vignette par vignette" style="width:auto;padding:0 12px;font-weight:650;font-size:13.5px">▦ Vignettes</button><button class="ibtn" id="r-set" title="Mode de lecture">Aa</button></div>
     <div class="ui bot"><div class="pgline"><span id="r-pg"></span><span id="r-mode-l"></span></div><input type="range" min="1" max="${total}" value="${page}" id="r-range"></div>`;
   const stage = $("#stage", R), scroll = $("#scroll", R), pv = $("#pv", R), pvimg = $("#pvimg", R), pmask = $("#pmask", R);
   const rtl = () => P.mode === "rtl";
@@ -228,6 +229,7 @@ export async function viewReader(bookId) {
   };
   setUi(true);
   render();
+  try { if (!localStorage.getItem("cm.tip.panels") && P.mode !== "webtoon") { localStorage.setItem("cm.tip.panels", "1"); setTimeout(() => toast("Astuce : « ▦ Vignettes » en haut pour lire case par case"), 900); } } catch (e) {}
   cleanup = () => {
     removeEventListener("keydown", onKey); removeEventListener("resize", onResize); clearTimeout(uiT); document.body.classList.remove("reading");
     document.removeEventListener("fullscreenchange", onFs); document.removeEventListener("webkitfullscreenchange", onFs);

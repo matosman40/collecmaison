@@ -69,6 +69,7 @@ const P = {
   camera: '<path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/>',
   cards: '<rect x="3" y="5" width="11" height="15" rx="2"/><path d="M17 4l3.6 1.2a1 1 0 0 1 .6 1.3L17 19"/>',
   type: '<path d="M4 7V4h16v3M9 20h6M12 4v16"/>',
+  spines: '<rect x="3" y="4" width="4" height="16" rx="1"/><rect x="8.5" y="6" width="3.5" height="14" rx="1"/><rect x="13.5" y="3" width="3" height="17" rx="1"/><path d="M18 6.5l2.8-.8 2 14-2.8.8z"/>',
   phone: '<rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/>',
 };
 export const ic = (name, extra = "") => `<svg viewBox="0 0 24 24" ${extra}>${P[name] || ""}</svg>`;
@@ -94,7 +95,7 @@ export function coefFor(category, condition, completeness) {
 }
 export const complLabel = (id) => S.meta.completeness.find((x) => x.id === id)?.label || id || "";
 export const statusLabel = (s) => (S.meta?.statuses || []).find((x) => x.id === s)?.label || s;
-export const shapeFor = (c) => (["cd", "vinyle"].includes(c) ? "square" : c === "carte" ? "card" : ["jouet", "lego", "jeu_societe", "console", "autre"].includes(c) ? "box" : c === "film" || c === "jeu_video" ? "dvd" : "");
+export const shapeFor = (c) => (["cd", "vinyle", "livre_bebe"].includes(c) ? "square" : c === "carte" ? "card" : ["jouet", "lego", "jeu_societe", "console", "autre"].includes(c) ? "box" : c === "film" || c === "jeu_video" ? "dvd" : "");
 
 export function coverSrc(it) {
   if (it.cover_local) return `/media/covers/${encodeURIComponent(it.cover_local)}`;
@@ -109,7 +110,8 @@ export function subtitleFor(it) {
 export function searchQueryFor(it) {
   if (it.category === "carte") return `${it.title || ""} ${String(it.number || "").split("/")[0]}`.trim();
   if (["cd", "vinyle"].includes(it.category) && it.subtitle) return `${it.subtitle} ${it.title}`;
-  if (["manga", "bd"].includes(it.category) && it.volume && !String(it.title).includes(it.volume)) return `${it.title} tome ${it.volume}`;
+  if (it.category === "magazine") return `${(it.extra || {}).collection || it.title} ${it.volume ? `n°${it.volume}` : ""}`.trim();
+  if (["manga", "bd", "livre_enfant"].includes(it.category) && it.volume && !String(it.title).includes(it.volume)) return `${it.title} tome ${it.volume}`;
   if (it.category === "jeu_video" && it.platform) return `${it.title} ${it.platform}`;
   if (it.category === "lego" && it.number) return `lego ${it.number}`;
   return it.title || it.barcode || "";
@@ -125,7 +127,7 @@ export function quickLinks(query, category = "", game = "") {
   if (["cd", "vinyle"].includes(category)) L.push({ label: "Discogs", color: "#eee", url: `https://www.discogs.com/fr/search/?q=${q}&type=all` });
   if (category === "lego") L.push({ label: "BrickLink", color: "#3a7bd5", url: `https://www.bricklink.com/v2/search.page?q=${q}` });
   if (category === "jeu_societe") L.push({ label: "Philibert", color: "#7a3", url: `https://www.philibertnet.com/fr/recherche?search_query=${q}` });
-  if (["livre", "manga", "bd", "film", "jeu_video", "cd"].includes(category) && /^\d{10,13}$/.test(String(query).trim())) L.push({ label: "Momox (rachat)", color: "#3fbf6b", url: `https://www.momox.fr/offer/${q}` });
+  if (["livre", "manga", "bd", "livre_enfant", "livre_bebe", "film", "jeu_video", "cd"].includes(category) && /^\d{10,13}$/.test(String(query).trim())) L.push({ label: "Momox (rachat)", color: "#3fbf6b", url: `https://www.momox.fr/offer/${q}` });
   L.push({ label: "Rakuten", color: "#bf0000", url: `https://fr.shopping.rakuten.com/search/${q}` });
   return L;
 }

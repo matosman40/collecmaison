@@ -103,6 +103,7 @@ export async function viewSerie(source, a, b) {
               ${d.value ? `<span class="pill2">💶 ${eur(d.value)}</span>` : ""}</div></div></div></div>
       <div class="btns" style="margin-bottom:16px">
         ${k ? `<button class="btn sky" id="s-read">▶ ${next ? `${next.komga.page > 0 ? "Reprendre" : "Lire"} le tome ${esc(next.number)}` : "Relire le tome 1"}</button>` : ""}
+        ${k ? `<button class="btn" id="s-panels">▦ Lire vignette par vignette</button>` : ""}
         ${k?.url ? `<a class="btn" href="${esc(k.url)}" target="_blank" rel="noopener">Ouvrir dans Komga ↗</a>` : ""}
         <button class="btn ${k ? "" : "primary"}" id="s-add">➕ Ajouter un tome papier</button></div>
       ${d.summary ? `<div class="panel"><div class="resume clamp" onclick="this.classList.toggle('clamp')">${esc(d.summary)}</div></div>` : ""}
@@ -120,6 +121,10 @@ export async function viewSerie(source, a, b) {
       }).join("")}</div>`;
     $("#sfil").onclick = (e) => { const ch = e.target.closest(".chip"); if (!ch) return; sf.v = ch.dataset.v; draw(); };
     const sr = $("#s-read"); if (sr) sr.onclick = () => (location.hash = `#/lire/${(next || d.tomes.find((t) => t.komga)).komga.id}`);
+    const sp = $("#s-panels"); if (sp) sp.onclick = () => {
+      try { const all = JSON.parse(localStorage.getItem("cm.reader2") || "{}"); all[k.id] = { ...(all[k.id] || {}), panels: true }; localStorage.setItem("cm.reader2", JSON.stringify(all)); } catch (e) {}
+      location.hash = `#/lire/${(next || d.tomes.find((t) => t.komga)).komga.id}`;
+    };
     $("#s-add").onclick = () => addTome(d, d.missing_physical[0] || "");
     $("#tomes").onclick = (e) => { const el = e.target.closest(".tome"); if (!el) return; tomeSheet(d, d.tomes[+el.dataset.i] || { number: el.dataset.n, physical: [], komga: null }); };
   };

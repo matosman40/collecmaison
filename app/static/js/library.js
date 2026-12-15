@@ -29,7 +29,7 @@ export async function viewLibrary() {
   v.innerHTML = `
     <div class="seg full side-seg" id="side" style="margin-bottom:16px">${[["lecture", "📚 Lecture"], ["video", "🎬 Vidéos"], ["objets", "🧸 Objets & collections"], ["tout", "Tout"]].map(([k, l]) => `<button data-v="${k}" class="${L.side === k ? "on" : ""}">${l}</button>`).join("")}</div>
     <div class="page-head"><div><h1>${L.side === "objets" ? "Objets & collections" : L.side === "tout" ? "Toute ma collection" : "Livres, mangas & magazines"}</h1><div class="sub" id="lib-sub">&nbsp;</div></div>
-      <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">${L.side === "lecture" ? `<a class="btn sm" href="#/qualite" title="Contrôler et valider les fiches">✔ Qualité</a>` : ""}<div class="seg ${L.side === "objets" ? "hidden" : ""}" id="src">${[["papier", "Papier"], ["mix", "Mixte"], ["komga", "Numérique"]].map(([k, l]) => `<button data-v="${k}" class="${L.source === k ? "on" : ""}">${l}</button>`).join("")}</div></div></div>
+      <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">${L.side === "lecture" ? `<button class="btn sm" id="b-group" title="Rattacher des livres à une série">📚 Regrouper</button><a class="btn sm" href="#/qualite" title="Contrôler et valider les fiches">✔ Qualité</a>` : ""}<div class="seg ${L.side === "objets" ? "hidden" : ""}" id="src">${[["papier", "Papier"], ["mix", "Mixte"], ["komga", "Numérique"]].map(([k, l]) => `<button data-v="${k}" class="${L.source === k ? "on" : ""}">${l}</button>`).join("")}</div></div></div>
     <div class="toolbar">
       <div class="search">${ic("search")}<input class="input" id="lq" type="search" placeholder="Titre, auteur, série, code, rangement…" value="${esc(L.q)}"></div>
       <div class="seg icons ${L.source === "komga" ? "hidden" : ""}" id="mode">
@@ -51,6 +51,7 @@ export async function viewLibrary() {
   $("#side").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; if (b.dataset.v === "video") { location.hash = "#/video"; return; } L.side = b.dataset.v; store.set("side", L.side); L.category = "";
     if (L.side === "objets" && L.source === "komga") L.source = "papier";
     viewLibrary(); };
+  const bg = $("#b-group"); if (bg) bg.onclick = () => groupSheet(() => { invalidateLibrary(); viewLibrary(); });
   $("#src").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; L.source = b.dataset.v; store.set("source", L.source); L.data = null; viewLibrary(); };
   $("#mode").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; L.mode = b.dataset.v; store.set("mode", L.mode); $$("#mode button").forEach((x) => x.classList.toggle("on", x === b)); draw(); };
   $("#tglf").onclick = () => { L.showFilters = !L.showFilters; $("#filters").classList.toggle("hidden"); $("#tglf").classList.toggle("on"); };
@@ -433,3 +434,32 @@ function drawSpines(body) {
     pickBook(s, { key: `item-${it.id}`, category: it.category, title: it.title, cover: coverSrc(it), count: 1, qty: it.quantity, item_id: it.id }, { spine: true });
   };
 }
+
+
+async function groupSheet(onDone) {
+  const sh = sheet(`<h2 style="margin-top:0">📚 Regrouper en série</h2><div class="qa-load"><div class="spinner"></div></div>`);
+  let d;
+  try { d = await api("/api/series/loose"); } catch (e) { sh.innerHTML += `<p class="muted">Erreur : ${esc(e.message)}</p>`; return; }
+  const draw = (q = "") => d.loose.filter((b) => !q || (b.title + " " + b.subtitle).toLowerCase().includes(q.toLowerCase()))
+    .map((b) => `<label class="grp-row"><input type="checkbox" value="${b.id}"><span class="grp-t">${esc(b.title)}</span><small class="muted">${esc(b.subtitle)}</small></label>`).join("") || `<p class="muted">Aucun livre isolé.</p>`;
+  sh.innerHTML = `<div class="grip"></div><h2 style="margin-top:0">📚 Regrouper en série</h2>
+    <p class="muted" style="margin:0 0 10px">Coche les livres isolés de la même série (ou collection), donne-lui un nom, puis valide. ${d.loose.length} livre${d.loose.length > 1 ? "s" : ""} sans série.</p>
+    <input class="in" id="g-q" placeholder="Filtrer (ex. musée, sportif…)" style="width:100%;margin-bottom:8px">
+    <div id="g-list" style="max-height:42vh;overflow:auto;display:grid;gap:4px">${draw()}</div>
+    <input class="in" id="g-name" list="g-ds" placeholder="Nom de la série (ex. Esprit sportif)" style="width:100%;margin:12px 0 8px"><datalist id="g-ds">${d.series.map((s) => `<option value="${esc(s)}">`).join("")}</datalist>
+    <div class="btns"><button class="btn" id="g-x">Fermer</button><button class="btn primary" id="g-ok">📚 Regrouper la sélection</button></div>`;
+  const sel = new Set();
+  const bind = () => $$("#g-list input", sh).forEach((i) => { i.checked = sel.has(i.value); i.onchange = () => (i.checked ? sel.add(i.value) : sel.delete(i.value)); });
+  bind();
+  $("#g-q", sh).oninput = (e) => { $("#g-list", sh).innerHTML = draw(e.target.value); bind(); };
+  $("#g-x", sh).onclick = () => closeSheet();
+  $("#g-ok", sh).onclick = async () => {
+    const name = $("#g-name", sh).value.trim();
+    if (!sel.size) return toast("Coche au moins un livre");
+    if (!name) return toast("Donne un nom à la série");
+    await api("/api/series/assign", { method: "POST", body: JSON.stringify({ ids: [...sel], series: name }) });
+    toast(`✓ ${sel.size} livre${sel.size > 1 ? "s" : ""} rattaché${sel.size > 1 ? "s" : ""} à « ${name} »`);
+    closeSheet(); onDone && onDone();
+  };
+}
+export { groupSheet };

@@ -26,7 +26,7 @@ from . import bookcheck
 from .config import get as cfg
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
-VERSION = "2.21.0"
+VERSION = "2.21.1"
 BUILD = os.environ.get("BUILD_SHA", "")[:7]
 BUILD_DATE = os.environ.get("BUILD_DATE", "")  # ex : 2026-12-15T13:20 (heure de Paris), posé par GitHub Actions
 
@@ -829,6 +829,45 @@ def _lib_category(name: str) -> str:
     if any(k in n for k in ("livre", "book", "roman", "ebook", "novel")):
         return "livre"
     return "manga"
+
+
+@app.get("/api/series/loose")
+def series_loose():
+    """Livres qui ne font partie d'aucune série (pour les regrouper à la main) + séries existantes."""
+    with db.connect() as c:
+        rows = [db.row_to_dict(r) for r in c.execute("SELECT * FROM items WHERE status IN ('owned','for_sale','wishlist') AND category IN (%s)" % ",".join("?" * len(BOOKISH)), BOOKISH)]
+    kids.assign(rows)
+    count, name = {}, {}
+    for r in rows:
+        k = (r["category"], _series_key(r))
+        count[k] = count.get(k, 0) + 1
+        name[k] = r.get("_sname") or ""
+    loose = [{"id": r["id"], "title": r["title"], "category": r["category"], "subtitle": r.get("subtitle") or "",
+              "cover": f"/media/covers/{r['cover_local']}" if r.get("cover_local") else r.get("cover_url") or ""}
+             for r in rows if count[(r["category"], _series_key(r))] == 1 and not r.get("volume")]
+    series = sorted({n for n in name.values() if n} | {(db.row_to_dict(r).get("extra") or {}).get("series", "") for r in rows if isinstance(r.get("extra"), dict)} - {""})
+    return {"loose": loose, "series": series}
+
+
+@app.post("/api/series/assign")
+async def series_assign(request: Request):
+    data = await request.json()
+    name = (data.get("series") or "").strip()
+    ids = [int(i) for i in data.get("ids", [])]
+    if not ids:
+        raise HTTPException(400, "Aucun livre choisi")
+    with db.connect() as c:
+        for i in ids:
+            r = c.execute("SELECT extra FROM items WHERE id=?", (i,)).fetchone()
+            if not r:
+                continue
+            x = json.loads(r["extra"] or "{}")
+            if name:
+                x["series"] = name
+            else:
+                x.pop("series", None)
+            c.execute("UPDATE items SET extra=?, updated_at=datetime('now') WHERE id=?", (json.dumps(x, ensure_ascii=False), i))
+    return {"ok": True, "n": len(ids)}
 
 
 @app.get("/api/biblio/shelves")

@@ -52,8 +52,9 @@ def assign(rows):
                 x = json.loads(x or "{}")
             except Exception:
                 x = {}
-        if x.get("series"):
-            r["_sk"], r["_sname"] = norm(x["series"]), x["series"]
+        if x.get("series") or x.get("collection"):
+            nm = x.get("series") or x.get("collection")
+            r["_sk"], r["_sname"] = norm(nm), nm
             continue
         if r.get("volume"):
             continue

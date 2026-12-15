@@ -451,4 +451,15 @@ ok(len(d.get("tomes", [])) >= 1, "la page de la série T'choupi s'ouvre")
 pl = c.post("/api/shelf/text", json={"text": "La Nuit étoilée ; série=Le musée magique ; enfant"}).json()
 ok(pl["books"][0]["match"]["extra"]["series"] == "Le musée magique", "liste collée : champ série= pris en compte")
 
+lo = c.get("/api/series/loose").json()
+ids = [b["id"] for b in lo["loose"] if b["title"] in ("Le Fifre",)]
+ok(len(ids) == 1, "livre isolé listé pour regroupement")
+fid = ids[0]
+c.post("/api/items", json={"category": "livre_enfant", "title": "Surpris !", "auto_estimate": False})
+sid = next(b["id"] for b in c.get("/api/series/loose").json()["loose"] if b["title"] == "Surpris !")
+r = c.post("/api/series/assign", json={"ids": [fid, sid], "series": "Petits concerts"}).json()
+sh = c.get("/api/biblio/shelves?source=papier").json()
+g2 = {g["title"]: g for g in next(s for s in sh["shelves"] if s["id"] == "livre_enfant")["groups"]}
+ok(g2.get("Petits concerts", {}).get("count") == 2 and "Le Fifre" not in g2, "regroupement manuel en série")
+
 print("\nTout est bon.")

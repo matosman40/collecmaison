@@ -1,0 +1,128 @@
+// Vidéothèque : DVD / Blu-ray physiques + bibliothèque Plex + films achetés en ligne (Apple TV, Google, Prime…)
+import { $, $$, api, esc, sheet, closeSheet, toast, view, debounce } from "./core.js";
+import { openItemSheet } from "./item.js";
+
+const st = { source: localStorage.getItem("cm.vsrc") || "mix", kind: "", q: "" };
+const STORES = ["Apple TV (iTunes)", "Google TV / Play Films", "Prime Video", "Rakuten TV", "Microsoft Store", "Canal VOD", "Orange VOD", "Universal Ciné / FilmoTV", "Steam", "Autre"];
+const SHORT = { "Apple TV (iTunes)": "Apple TV", "Google TV / Play Films": "Google", "Prime Video": "Prime", "Rakuten TV": "Rakuten", "Microsoft Store": "Microsoft", "Canal VOD": "Canal", "Orange VOD": "Orange", "Universal Ciné / FilmoTV": "FilmoTV" };
+const supShort = (s) => (/4K/i.test(s) ? "4K" : /Blu/i.test(s) ? "Blu-ray" : /DVD/i.test(s) ? "DVD" : /VHS/i.test(s) ? "VHS" : s || "Physique");
+let data = null;
+
+export async function viewVideo() {
+  const v = view();
+  v.innerHTML = `<div class="page-head"><div><h1>Vidéothèque</h1><div class="sub" id="vsub">DVD, Blu-ray, Plex et achats numériques réunis</div></div>
+      <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn sm" id="v-imp">☁ Importer mes achats</button><button class="btn sm" id="v-add">💿 Ajouter un DVD</button></div></div>
+    <div class="chips" id="vsrc">${[["mix", "Tout"], ["physique", "💿 DVD / Blu-ray"], ["plex", "▶ Plex"], ["numerique", "☁ Achats en ligne"]].map(([k, l]) => `<span class="chip ${st.source === k ? "on" : ""}" data-v="${k}">${l}<span class="n" data-n="${k}"></span></span>`).join("")}</div>
+    <div class="row" style="gap:8px;margin-bottom:14px;flex-wrap:wrap">
+      <input class="input" id="vq" placeholder="Rechercher un film, une série…" value="${esc(st.q)}" style="flex:1;min-width:180px">
+      <div class="chips" id="vkind" style="margin:0;padding:0">${[["", "Films & séries"], ["film", "Films"], ["serie", "Séries"]].map(([k, l]) => `<span class="chip ${st.kind === k ? "on" : ""}" data-v="${k}">${l}</span>`).join("")}</div>
+      <button class="btn sm" id="v-rf" title="Relire Plex">↻</button></div>
+    <div id="vgrid"><div class="spinner"></div></div>`;
+  $$("#vsrc .chip").forEach((c) => (c.onclick = () => { st.source = c.dataset.v; localStorage.setItem("cm.vsrc", st.source); $$("#vsrc .chip").forEach((x) => x.classList.toggle("on", x === c)); load(); }));
+  $$("#vkind .chip").forEach((c) => (c.onclick = () => { st.kind = c.dataset.v; $$("#vkind .chip").forEach((x) => x.classList.toggle("on", x === c)); draw(); }));
+  $("#vq").oninput = debounce((e) => { st.q = e.target.value; draw(); }, 200);
+  $("#v-rf").onclick = () => load(true);
+  $("#v-imp").onclick = importSheet;
+  $("#v-add").onclick = () => openItemSheet({ category: "film", platform: "Blu-ray", condition: "bon" }, { onSaved: () => load() });
+  load();
+}
+
+async function load(refresh = false) {
+  $("#vgrid").innerHTML = `<div class="spinner"></div>`;
+  try {
+    const all = await api(`/api/videotheque?source=mix${refresh ? "&refresh=1" : ""}`);
+    data = all;
+    const c = all.counts;
+    const n = { mix: c.total, physique: c.physical, plex: c.plex, numerique: c.digital };
+    $$("#vsrc [data-n]").forEach((e) => (e.textContent = n[e.dataset.n] ?? ""));
+    if (refresh) toast(all.plex.configured ? `Plex relu : ${all.plex.count} titres` : "Plex n'est pas configuré (Réglages)");
+    draw();
+  } catch (e) { $("#vgrid").innerHTML = `<div class="empty"><div class="e">⚠️</div>${esc(e.message)}</div>`; }
+}
+
+function filtered() {
+  const q = st.q.trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+  return data.items.filter((g) => {
+    if (st.source === "physique" && !g.physical.length) return false;
+    if (st.source === "plex" && !g.plex) return false;
+    if (st.source === "numerique" && !g.digital.length) return false;
+    if (st.kind && g.kind !== st.kind) return false;
+    if (q && !g.title.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").includes(q)) return false;
+    return true;
+  });
+}
+
+function badges(g) {
+  const b = [];
+  const sup = [...new Set(g.physical.map((p) => supShort(p.support)))];
+  sup.forEach((s) => b.push(`<span class="vb phy">💿 ${esc(s)}</span>`));
+  [...new Set(g.digital.map((d) => SHORT[d.store] || d.store || "Numérique"))].forEach((s) => b.push(`<span class="vb dig">☁ ${esc(s)}</span>`));
+  if (g.plex) b.push(`<span class="vb plx">▶ Plex${g.plex.resolution ? ` ${esc(String(g.plex.resolution).toUpperCase().replace("K", "K"))}` : ""}</span>`);
+  return b.join("");
+}
+
+function draw() {
+  const list = filtered();
+  const P = data.plex;
+  $("#vsub").textContent = `${data.counts.total} titres · ${data.counts.physical} en DVD/Blu-ray · ${data.counts.digital} achetés en ligne · ${P.configured ? `${data.counts.plex} dans Plex` : "Plex non relié"}${data.counts.both ? ` · ${data.counts.both} en double` : ""}`;
+  if (!list.length) {
+    $("#vgrid").innerHTML = `<div class="empty"><div class="e">🎬</div><h3>${st.source === "plex" && !P.configured ? "Relie Plex dans les Réglages" : "Rien ici pour l'instant"}</h3>
+      <p class="muted">${st.source === "plex" && !P.configured ? "Adresse du serveur + jeton Plex : ⚙ Réglages → Plex." : st.source === "numerique" ? "« ☁ Importer mes achats » : colle la liste de tes films Apple TV, Google, Prime…" : "Scanne tes DVD et Blu-ray ou ajoute-les à la main."}</p>
+      ${st.source === "plex" && !P.configured ? `<a class="btn primary" href="#/reglages">Ouvrir les Réglages</a>` : ""}</div>`;
+    return;
+  }
+  $("#vgrid").innerHTML = `<div class="vgrid">${list.map((g, i) => `<div class="vcard" data-i="${data.items.indexOf(g)}" style="--d:${Math.min(i, 30) * 18}ms">
+      <div class="vposter">${g.poster ? `<img loading="lazy" src="${esc(g.poster)}" alt="" onerror="this.remove()">` : ""}<div class="vph">${esc(g.title)}</div>
+        ${g.plex?.viewed ? `<span class="vseen" title="Vu dans Plex">✓</span>` : ""}${g.kind === "serie" ? `<span class="vkind">Série</span>` : ""}</div>
+      <div class="vt">${esc(g.title)}</div><div class="vy">${esc(g.year || "")}</div><div class="vbs">${badges(g)}</div></div>`).join("")}</div>`;
+  $$(".vcard").forEach((c) => (c.onclick = () => detail(data.items[+c.dataset.i])));
+}
+
+function detail(g) {
+  const p = g.plex;
+  const sh = sheet(`<div class="vdet">
+      <div class="vdp">${g.poster ? `<img src="${esc(g.poster)}" alt="">` : "🎬"}</div>
+      <div class="vdi"><h2 style="margin:0">${esc(g.title)} ${g.year ? `<span class="muted">(${esc(g.year)})</span>` : ""}</h2>
+        <div class="muted" style="font-size:13.5px;margin-top:4px">${[g.kind === "serie" ? "Série" : "Film", p?.duration && `${p.duration} min`, p?.seasons && `${p.seasons} saison${p.seasons > 1 ? "s" : ""}`, (g.genres || []).join(", "), p?.rating && `★ ${(+p.rating).toFixed(1)}`, p?.content_rating].filter(Boolean).map(esc).join(" · ")}</div>
+        <div class="vbs" style="margin-top:8px">${badges(g)}</div></div></div>
+    ${g.summary ? `<p class="resume clamp" style="-webkit-line-clamp:5" onclick="this.classList.toggle('clamp')">${esc(g.summary)}</p>` : ""}
+    <div class="h3">Ce que tu possèdes</div>
+    <div class="list">
+      ${g.physical.map((x) => `<a class="svc" href="#/item/${x.id}"><span>💿 ${esc(x.support || "Physique")}${x.condition ? ` · ${esc(x.condition)}` : ""}</span><span class="muted">${x.value ? `${(+x.value).toFixed(2).replace(".", ",")} €` : "fiche ›"}</span></a>`).join("")}
+      ${g.digital.map((x) => `<a class="svc" href="#/item/${x.id}"><span>☁ ${esc(x.store || "Achat numérique")}</span><span class="muted">non revendable · fiche ›</span></a>`).join("")}
+      ${p ? `<div class="svc"><span>▶ Plex · ${esc(p.section)}${p.resolution ? ` · ${esc(String(p.resolution).toUpperCase())}` : ""}${p.viewed ? " · vu" : ""}</span>${p.url ? `<a class="btn sm" href="${esc(p.url)}" target="_blank" rel="noopener">Ouvrir dans Plex</a>` : ""}</div>` : ""}
+    </div>
+    <div class="btns" style="margin-top:14px">
+      ${!g.physical.length ? `<button class="btn" id="d-phy">💿 J'ai aussi le DVD / Blu-ray</button>` : ""}
+      ${!g.digital.length ? `<button class="btn" id="d-dig">☁ Je l'ai acheté en ligne</button>` : ""}
+      <button class="btn primary" onclick="closeSheet()">Fermer</button></div>`);
+  const pre = { category: "film", title: g.title, year: g.year, cover_url: p?.poster ? "" : g.poster, extra: { summary: g.summary || "", kind: g.kind === "serie" ? "Série" : "Film" } };
+  const b1 = $("#d-phy", sh); if (b1) b1.onclick = () => { closeSheet(true); openItemSheet({ ...pre, platform: "Blu-ray", condition: "bon" }, { onSaved: () => load() }); };
+  const b2 = $("#d-dig", sh); if (b2) b2.onclick = () => { closeSheet(true); openItemSheet({ ...pre, platform: "Numérique (acheté en ligne)", extra: { ...pre.extra, store: "Apple TV (iTunes)" } }, { onSaved: () => load() }); };
+}
+
+function importSheet() {
+  const sh = sheet(`<h2 style="margin-top:0">☁ Importer mes films achetés en ligne</h2>
+    <p class="muted" style="font-size:13.5px;margin-top:0">Apple TV, Google, Prime Video… n'ont pas d'accès ouvert à tes achats. Colle simplement la liste de tes titres (un par ligne, « Titre (2010) » accepté) ou importe un fichier CSV d'export. Les affiches et résumés sont ajoutés tout seuls (clé TMDB gratuite dans les Réglages).</p>
+    <div class="form"><div class="field"><label>Acheté sur</label><select class="input" id="i-store">${STORES.map((s) => `<option>${esc(s)}</option>`).join("")}</select></div>
+      <div class="field"><label>Fichier CSV (facultatif)</label><input class="input" type="file" id="i-file" accept=".csv,.txt,text/csv,text/plain"></div>
+      <div class="field full"><label>Titres</label><textarea class="input" id="i-text" rows="9" placeholder="Inception (2010)&#10;Le Seigneur des anneaux : La Communauté de l'anneau&#10;Interstellar"></textarea></div></div>
+    <details style="margin:6px 0 10px;font-size:13px" class="muted"><summary style="cursor:pointer">Où trouver la liste de mes achats ?</summary>
+      <p><b>Apple TV / iTunes</b> : app TV → Bibliothèque → Films achetés (ou sur Mac : app TV → Bibliothèque). Pour un fichier complet : privacy.apple.com → « Obtenir une copie de vos données » → <i>Informations des services multimédias Apple</i> ; le fichier d'historique d'achats (CSV) s'importe tel quel.</p>
+      <p><b>Google TV / Play Films</b> : takeout.google.com → « Google Play Films et séries » ou « Achats ».</p>
+      <p><b>Prime Video, Rakuten, Orange, Canal…</b> : rubrique « Mes achats / Ma vidéothèque » de l'appli, puis copie les titres.</p></details>
+    <div class="btns"><button class="btn" onclick="closeSheet()">Annuler</button><button class="btn primary" id="i-go">Importer</button></div>`);
+  $("#i-file", sh).onchange = async (e) => { const f = e.target.files[0]; if (f) $("#i-text", sh).value = await f.text(); };
+  $("#i-go", sh).onclick = async (e) => {
+    const text = $("#i-text", sh).value.trim();
+    if (!text) return toast("Colle au moins un titre");
+    e.target.disabled = true; e.target.textContent = "Import…";
+    try {
+      const r = await api("/api/import/numerique", { method: "POST", body: { store: $("#i-store", sh).value, text } });
+      closeSheet();
+      toast(`${r.created} titre${r.created > 1 ? "s" : ""} ajouté${r.created > 1 ? "s" : ""}${r.skipped ? ` · ${r.skipped} déjà présent${r.skipped > 1 ? "s" : ""}` : ""}`);
+      st.source = "numerique"; localStorage.setItem("cm.vsrc", "numerique");
+      viewVideo();
+    } catch (err) { toast(err.message); e.target.disabled = false; e.target.textContent = "Importer"; }
+  };
+}

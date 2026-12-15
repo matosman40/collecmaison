@@ -117,7 +117,8 @@ def F(key, label, type="text", options=None, half=True, table=False):
 FORMATS_BOOK = ["Broché", "Poche", "Relié", "Grand format", "Coffret", "Intégrale", "Édition collector", "Numérique"]
 FORMATS_MUSIC_CD = ["Album", "Single", "EP", "Compilation", "Coffret", "Live", "BO"]
 FORMATS_VINYL = ["33 tours (LP)", "45 tours", "Maxi 45T", "Double LP", "Picture disc", "Vinyle couleur", "Coffret"]
-FORMATS_FILM = ["DVD", "Blu-ray", "Blu-ray 4K UHD", "Blu-ray 3D", "VHS", "Coffret DVD", "Coffret Blu-ray", "Steelbook", "LaserDisc"]
+FORMATS_FILM = ["DVD", "Blu-ray", "Blu-ray 4K UHD", "Blu-ray 3D", "VHS", "Coffret DVD", "Coffret Blu-ray", "Steelbook", "LaserDisc", "Numérique (acheté en ligne)"]
+DIGITAL_STORES = ["Apple TV (iTunes)", "Google TV / Play Films", "Prime Video", "Rakuten TV", "Microsoft Store", "Canal VOD", "Orange VOD", "Universal Ciné / FilmoTV", "Steam", "Autre"]
 PLATFORMS = ["PS5", "PS4", "PS3", "PS2", "PS1", "PSP", "PS Vita", "Switch 2", "Switch", "Wii U", "Wii", "GameCube", "N64", "Super Nintendo", "NES",
              "3DS", "DS", "Game Boy Advance", "Game Boy Color", "Game Boy", "Xbox Series", "Xbox One", "Xbox 360", "Xbox", "Mega Drive",
              "Master System", "Saturn", "Dreamcast", "Neo Geo", "PC", "Autre"]
@@ -168,7 +169,8 @@ FIELDS = {
     "film": [F("platform", "Support", "select", FORMATS_FILM, table=True), F("subtitle", "Réalisateur", table=True),
              F("year", "Année", "number", table=True), F("x.duration", "Durée (min)", "number"), F("publisher", "Éditeur / studio"),
              F("x.edition", "Édition (collector, steelbook…)"), F("x.zone", "Zone", "select", ["Zone 2 / B (Europe)", "Zone 1 / A", "Toutes zones"]),
-             F("x.discs", "Nb de disques", "number"), F("x.actors", "Acteurs", half=False)] + COMMON_END,
+             F("x.discs", "Nb de disques", "number"), F("x.actors", "Acteurs", half=False),
+             F("x.store", "Acheté sur (si numérique)", "select", DIGITAL_STORES), F("x.kind", "Type", "select", ["Film", "Série", "Saison"])] + COMMON_END,
     "jeu_video": [F("platform", "Plateforme", "select", PLATFORMS, table=True), F("subtitle", "Éditeur", table=True),
                   F("x.developer", "Développeur"), F("year", "Année", "number", table=True), F("x.region", "Région", "select", REGIONS),
                   F("completeness", "Complétude", "select", [c["id"] for c in COMPLETENESS], table=True),

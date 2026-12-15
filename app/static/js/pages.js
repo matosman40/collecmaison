@@ -51,33 +51,46 @@ export async function viewWishlist() {
 
 export async function viewSettings() {
   const v = view();
-  v.innerHTML = `<div class="page-head"><div><h1>Réglages</h1><div class="sub">Sources de prix et de métadonnées, Komga, mot de passe</div></div></div><div class="spinner"></div>`;
+  v.innerHTML = `<div class="page-head"><div><h1>Réglages</h1><div class="sub">Sources de prix et de métadonnées, Komga, Plex, mot de passe</div></div></div><div class="spinner"></div>`;
   const { settings } = await api("/api/settings");
   const groups = [...new Set(settings.map((s) => s.group))];
-  const ks = await api("/api/komga/status").catch(() => ({}));
+  const [ks, ps] = await Promise.all([api("/api/komga/status").catch(() => ({})), api("/api/plex/status").catch(() => ({}))]);
   v.innerHTML = `<div class="page-head"><div><h1>Réglages</h1><div class="sub">Tout est gratuit. Les clés restent sur ton serveur.</div></div></div>
     ${S.update ? `<div class="panel" style="border-color:rgba(239,108,92,.5);background:rgba(239,108,92,.07)"><h3 style="color:var(--red)">⬆ Nouvelle version disponible</h3>
       <p style="margin:0 0 8px;font-size:14px">Ton serveur fait tourner <b>${esc(S.update.current)}</b>, la dernière version est <b>${esc(S.update.latest)}</b>. Dans le terminal du serveur :</p>
       <code style="display:block;white-space:pre-wrap;background:var(--s2);padding:10px;border-radius:10px;font-size:12.5px">cd /var/lib/casaos/apps/collecmaison && docker compose pull && docker compose up -d</code>
       <p class="muted" style="font-size:12.5px;margin:8px 0 0">« docker restart » ne suffit pas : il relance l'ancienne image.</p></div>` : ""}
     <div class="panel"><h3>📱 Accès depuis le téléphone</h3><div id="pa"><div class="spinner"></div></div></div>
-    <div class="panel"><div class="row" style="margin-bottom:10px"><h3 class="grow" style="margin:0">🩺 Sources de données</h3><button class="btn sm" id="diag">Tester les sources</button></div>
+    <div class="panel"><div class="row" style="margin-bottom:10px"><h3 class="grow" style="margin:0">🩺 Tester les API</h3><button class="btn sm primary" id="diag">Tester toutes les API</button></div>
       <p class="muted" style="font-size:13px;margin:0" id="diag-out">Vérifie, depuis ton serveur, que chaque base (livres, musique, objets, cartes, recherche web) répond bien.</p></div>
     <div class="panel" id="rd-panel"><h3>📖 Mode de lecture par défaut (Komga)</h3><div id="rd"><div class="loading">…</div></div></div>
-    <form id="sf">${groups.map((g) => `<div class="panel"><h3>${esc(g)}${g === "Komga" ? ` · <span class="${ks.ok ? "ok" : "ko"}" style="text-transform:none;letter-spacing:0">${ks.ok ? `✓ relié (${(ks.libraries || []).length} bibliothèque${(ks.libraries || []).length > 1 ? "s" : ""})` : ks.configured ? "✗ ne répond pas" : "non configuré"}</span>` : ""}</h3>
+    <form id="sf">${groups.map((g) => `<div class="panel"><div class="row" style="margin-bottom:10px"><h3 class="grow" style="margin:0">${esc(g)}${g === "Komga" ? ` · <span class="${ks.ok ? "ok" : "ko"}" style="text-transform:none;letter-spacing:0">${ks.ok ? `✓ relié (${(ks.libraries || []).length} bibliothèque${(ks.libraries || []).length > 1 ? "s" : ""})` : ks.configured ? "✗ ne répond pas" : "non configuré"}</span>` : ""}${g === "Plex" ? ` · <span class="${ps.ok ? "ok" : "ko"}" style="text-transform:none;letter-spacing:0">${ps.ok ? `✓ ${esc(ps.name || "relié")} (${(ps.sections || []).length} bibliothèque${(ps.sections || []).length > 1 ? "s" : ""} vidéo)` : ps.configured ? `✗ ${esc(ps.error || "ne répond pas")}` : "non configuré"}</span>` : ""}</h3>
+        ${["Komga", "Plex", "Prix", "Métadonnées"].includes(g) ? `<button type="button" class="btn sm g-test">Tester</button>` : ""}</div>
       <div class="form">${settings.filter((s) => s.group === g).map((s) => `<div class="field ${s.help && s.help.length > 60 ? "full" : ""}"><label>${esc(s.label)}${s.set ? ' <span class="ok">✓</span>' : ""}</label>
         <input class="input" name="${s.key}" ${s.secret ? 'type="password" autocomplete="new-password"' : ""} value="${esc(s.value)}" placeholder="${s.from_env ? "défini dans docker-compose" : ""}">
         ${s.help ? `<div class="help">${esc(s.help)}</div>` : ""}</div>`).join("")}</div></div>`).join("")}
       <div class="btns" style="position:sticky;bottom:calc(var(--nav-h) + var(--safe-b) + 8px)"><button class="btn primary">Enregistrer</button></div></form>
-    <div class="panel" style="margin-top:14px"><h3>À propos</h3><p class="muted" style="margin:0;font-size:14px">CollecMaison v${esc(S.meta.version)} · <a href="https://github.com/matosman40/collecmaison" target="_blank">github.com/matosman40/collecmaison</a>${S.meta.auth ? ` · <a href="/logout">Se déconnecter</a>` : ""}</p></div>`;
-  $("#diag").onclick = async (e) => {
-    e.target.disabled = true; e.target.textContent = "Test en cours…";
+    <div class="panel" style="margin-top:14px"><h3>À propos</h3><p class="muted" style="margin:0;font-size:14px">CollecMaison v${esc(S.meta.version)}${S.meta.build_date ? ` · image du ${esc(S.meta.build_date)}` : ""} · <a href="https://github.com/matosman40/collecmaison" target="_blank">github.com/matosman40/collecmaison</a>${S.meta.auth ? ` · <a href="/logout">Se déconnecter</a>` : ""}</p></div>`;
+  const runDiag = async (btn) => {
+    const b = $("#diag"); b.disabled = true; b.textContent = "Test en cours…";
+    if (btn) { btn.disabled = true; btn.textContent = "…"; }
     try {
       const d = await api("/api/diagnostic");
-      $("#diag-out").outerHTML = `<div class="list" id="diag-out">${d.results.map((r) => `<div class="svc"><span>${r.ok ? "✅" : "⚠️"} ${esc(r.name)}</span><span class="${r.ok ? "ok" : "ko"}" style="text-align:right">${esc(r.detail)}${r.ms ? ` · ${r.ms} ms` : ""}</span></div>`).join("")}</div>`;
+      const okN = d.results.filter((r) => r.ok).length, bad = d.results.filter((r) => !r.ok && !r.optional).length;
+      $("#diag-out").outerHTML = `<div id="diag-out"><p style="margin:0 0 8px;font-size:13.5px"><b class="ok">${okN} OK</b>${bad ? ` · <b class="ko">${bad} en panne</b>` : ""} · v${esc(d.version)}${d.build_date ? ` du ${esc(d.build_date)}` : ""}</p>
+        <div class="list">${d.results.map((r) => `<div class="svc ${r.optional ? "opt" : ""}"><span>${r.ok ? "✅" : r.optional ? "⚪" : "⚠️"} ${esc(r.name)}</span><span class="${r.ok ? "ok" : r.optional ? "muted" : "ko"}" style="text-align:right">${esc(r.detail)}${r.ms ? ` · ${r.ms} ms` : ""}</span></div>`).join("")}</div></div>`;
+      $("#diag-out").scrollIntoView({ behavior: "smooth", block: "start" });
     } catch (err) { toast(err.message); }
-    e.target.disabled = false; e.target.textContent = "Relancer le test";
+    b.disabled = false; b.textContent = "Relancer le test";
+    if (btn) { btn.disabled = false; btn.textContent = "Tester"; }
   };
+  $("#diag").onclick = () => runDiag();
+  // « Tester » d'un groupe : enregistre d'abord ce qui vient d'être saisi, puis teste toutes les API
+  $$(".g-test").forEach((b) => (b.onclick = async () => {
+    const values = Object.fromEntries($$("#sf input").map((i) => [i.name, i.value]));
+    try { await api("/api/settings", { method: "PUT", body: { values } }); } catch (e) {}
+    runDiag(b);
+  }));
   drawReadingDefaults();
   phoneAccessHTML().then((h) => { const el = $("#pa"); if (el) { el.innerHTML = h; bindCopy(el); } });
   $("#sf").onsubmit = async (e) => {

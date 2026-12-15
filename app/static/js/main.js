@@ -6,8 +6,9 @@ import { viewScan, stopCamera } from "./scan.js";
 import { viewLecture, viewSerie } from "./reading.js";
 import { viewReader, leaveReader } from "./reader.js";
 import { viewStats, viewWishlist, viewSettings, viewHistory } from "./pages.js";
+import { viewVideo } from "./video.js";
 
-const NAV = [["biblio", "library", "Bibliothèque"], ["lecture", "read", "Lecture"], ["scan", "scan", "Scanner"], ["envies", "star", "Envies"], ["stats", "chart", "Valeur"]];
+const NAV = [["biblio", "library", "Bibliothèque"], ["lecture", "read", "Lecture"], ["video", "film", "Vidéos"], ["scan", "scan", "Scanner"], ["envies", "star", "Envies"], ["stats", "chart", "Valeur"]];
 
 function buildChrome() {
   $(".nav").innerHTML = NAV.map(([k, i, l]) => k === "scan"
@@ -17,6 +18,11 @@ function buildChrome() {
   $("#btn-add").innerHTML = ic("plus", 'style="width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:2"');
   $("#btn-phone").innerHTML = ic("phone", 'style="width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.7"');
   $("#btn-phone").onclick = openPhoneSheet;
+  // version de l'image Docker + date de construction, visibles en permanence
+  const vs = `v${S.meta.version_short || S.meta.version}`, vd = S.meta.build_date ? ` · ${S.meta.build_date}` : "";
+  const ver = vs + vd;
+  $(".brand").insertAdjacentHTML("beforeend", `<span class="ver" title="Version installée sur ton serveur : ${esc(ver)}">${esc(vs)}<span class="vd">${esc(vd)}</span></span>`);
+  document.title = `CollecMaison ${ver}`;
   $("#btn-add").onclick = () => openItemSheet({ category: "livre", condition: "bon" });
 }
 
@@ -31,6 +37,7 @@ async function route() {
   try {
     if (v === "scan") return await viewScan();
     if (v === "lecture") return await viewLecture();
+    if (v === "video") return await viewVideo();
     if (v === "lire" && a) return await viewReader(a);
     if (v === "envies") return await viewWishlist();
     if (v === "stats") return await viewStats();

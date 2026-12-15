@@ -12,6 +12,8 @@ SETTINGS = [
     ("KOMGA_API_KEY", "Clé API Komga", True, "Komga", "Komga → Mon compte → Clés API."),
     ("KOMGA_USER", "… ou identifiant Komga", False, "Komga", "Si ta version de Komga n'a pas de clés API."),
     ("KOMGA_PASSWORD", "… et mot de passe Komga", True, "Komga", ""),
+    ("PLEX_URL", "Adresse de Plex (réseau local)", False, "Plex", "Vue depuis le conteneur, ex : http://192.168.1.156:32400"),
+    ("PLEX_TOKEN", "Jeton Plex (X-Plex-Token)", True, "Plex", "Dans Plex Web : un film → ⋯ → Infos du média → « Afficher le XML ». Le jeton est à la fin de l'adresse, après X-Plex-Token="),
     ("EBAY_CLIENT_ID", "eBay App ID (Client ID)", False, "Prix", "developer.ebay.com → Application Keys → Production. Donne un prix à presque tout."),
     ("EBAY_CLIENT_SECRET", "eBay Cert ID (Client Secret)", True, "Prix", ""),
     ("DISCOGS_TOKEN", "Jeton Discogs", True, "Prix", "discogs.com/settings/developers → Générer un jeton. CD et vinyles : fiche + prix."),

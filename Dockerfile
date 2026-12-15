@@ -2,7 +2,8 @@ FROM python:3.12-slim
 LABEL org.opencontainers.image.source="https://github.com/matosman40/collecmaison"
 LABEL org.opencontainers.image.description="CollecMaison : bibliothèque et collection, valeur de revente, scanner, lecture Komga"
 ARG BUILD_SHA=""
-ENV BUILD_SHA=$BUILD_SHA PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 DATA_DIR=/data TZ=Europe/Paris
+ARG BUILD_DATE=""
+ENV BUILD_SHA=$BUILD_SHA BUILD_DATE=$BUILD_DATE PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 DATA_DIR=/data TZ=Europe/Paris
 WORKDIR /srv
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt

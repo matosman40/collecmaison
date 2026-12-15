@@ -75,3 +75,9 @@ python tests/test_e2e.py     # test complet, sans Internet (toutes les sources s
 ```
 
 Backend FastAPI + SQLite (`app/`), interface en modules JavaScript sans compilation (`app/static/js/`), polices Inter et Fraunces embarquées.
+
+
+## Vidéothèque (DVD / Blu-ray, Plex, achats en ligne)
+- **Plex** : ⚙ Réglages → Plex → adresse du serveur (ex. `http://192.168.1.156:32400`) + jeton `X-Plex-Token`.
+- **Achats Apple TV, Google, Prime…** : onglet Vidéos → « Importer mes achats » (liste collée ou export CSV). Ils n'ont pas de valeur de revente.
+- Un même film en Blu-ray, acheté sur Apple TV et présent dans Plex n'apparaît qu'une fois, avec ses trois badges.

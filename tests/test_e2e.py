@@ -85,6 +85,21 @@ def handler(req: httpx.Request):
         return httpx.Response(200, headers={"content-type": "text/html"}, text='<html><head><meta property="og:image" content="https://boutique.test/img.jpg">'
             '<script type="application/ld+json">{"@context":"https://schema.org","@type":"Product","name":"Bougie parfumée Vanille Bourbon 180 g","brand":{"@type":"Brand","name":"Maison Lumière"},'
             '"image":["https://boutique.test/bougie.jpg"],"description":"Bougie en cire de soja, mèche coton, 45 h de combustion.","color":"Ivoire","material":"Cire de soja","weight":{"@type":"QuantitativeValue","value":"180","unitText":"g"},"offers":{"@type":"Offer","price":"24.90","priceCurrency":"EUR"}}</script></head></html>')
+    # ---- Plex
+    if "plex.test" in u:
+        pth = req.url.path
+        if pth == "/":
+            return httpx.Response(200, json={"MediaContainer": {"machineIdentifier": "MID", "friendlyName": "jaina", "version": "1.41"}})
+        if pth == "/library/sections":
+            return httpx.Response(200, json={"MediaContainer": {"Directory": [{"key": "1", "title": "Films", "type": "movie"}, {"key": "2", "title": "Séries", "type": "show"}, {"key": "3", "title": "Musique", "type": "artist"}]}})
+        if pth == "/library/sections/1/all":
+            return httpx.Response(200, json={"MediaContainer": {"Metadata": [
+                {"ratingKey": "11", "type": "movie", "title": "Inception", "year": 2010, "thumb": "/library/metadata/11/thumb/1", "viewCount": 1, "duration": 8880000, "Genre": [{"tag": "Science-fiction"}], "Media": [{"videoResolution": "4k"}]},
+                {"ratingKey": "12", "type": "movie", "title": "Le Seigneur des anneaux : La Communauté de l'anneau", "year": 2001, "thumb": "/library/metadata/12/thumb/1"}]}})
+        if pth == "/library/sections/2/all":
+            return httpx.Response(200, json={"MediaContainer": {"Metadata": [{"ratingKey": "21", "type": "show", "title": "The Office", "year": 2005, "childCount": 9, "leafCount": 201, "viewedLeafCount": 10}]}})
+        if pth == "/photo/:/transcode":
+            return httpx.Response(200, content=b"\x89PNGplex", headers={"content-type": "image/png"})
     # ---- Komga
     if "komga.test" in u:
         p = req.url.path
@@ -236,4 +251,25 @@ c.put("/api/settings", json={"values": {"APP_PASSWORD": "secret"}})
 anon = TestClient(main.app)
 ok(anon.get("/api/meta").status_code == 401, "appli protégée par mot de passe")
 ok(anon.post("/login", data={"password": "secret"}, follow_redirects=False).status_code == 303, "connexion")
+
+# ---- vidéothèque : DVD physique + Plex + achats Apple TV
+c.put("/api/settings", json={"values": {"PLEX_URL": "http://plex.test:32400", "PLEX_TOKEN": "tok"}})
+ok(c.get("/api/plex/status").json()["ok"], "Plex relié (2 bibliothèques vidéo)")
+c.post("/api/items", json={"category": "film", "title": "Inception", "year": "2010", "platform": "Blu-ray", "condition": "bon", "auto_estimate": False})
+r = c.post("/api/import/numerique", json={"store": "Apple TV (iTunes)", "text": "Item Description,Content Type,Purchase Date,Price\nInception (HD),Film,2019-03-02,9.99\nInterstellar,Movie,2020-01-05,7.99\nUne appli,Application,2020-01-05,1.99"}).json()
+ok(r["created"] == 2, "export CSV Apple : 2 films importés, l'appli ignorée")
+r2 = c.post("/api/import/numerique", json={"store": "Apple TV (iTunes)", "text": "Interstellar (2014)"}).json()
+ok(r2["created"] == 0 and r2["skipped"] == 1, "pas de doublon à la réimportation")
+v = c.get("/api/videotheque").json()
+inc = next(g for g in v["items"] if g["title"] == "Inception")
+ok(len(inc["physical"]) == 1 and len(inc["digital"]) == 1 and inc["plex"] and inc["plex"]["viewed"], "Inception : Blu-ray + Apple TV + Plex (vu) réunis")
+ok(inc["plex"]["url"].endswith("%2Flibrary%2Fmetadata%2F11") and "MID" in inc["plex"]["url"], "lien « Ouvrir dans Plex »")
+ok(any(g["title"] == "The Office" and g["kind"] == "serie" for g in v["items"]) and v["counts"]["both"] == 1, "séries Plex et compteurs")
+ok(c.get("/api/plex/thumb", params={"path": "/library/metadata/11/thumb/1"}).content.startswith(b"\x89PNG"), "affiche Plex servie par CollecMaison")
+dig = next(x for x in c.get("/api/items?category=film").json()["items"] if x["title"] == "Interstellar")
+ok(dig["estimated_value"] in (None, 0), "un achat numérique n'a pas de valeur de revente")
+d = {x["name"]: x for x in c.get("/api/diagnostic").json()["results"]}
+ok(d["Plex (ton serveur)"]["ok"], "Plex dans le test des API")
+ok(c.get("/api/meta").json()["build_date"], "date de version exposée")
+
 print("\nTout est bon.")

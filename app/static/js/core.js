@@ -70,6 +70,7 @@ const P = {
   cards: '<rect x="3" y="5" width="11" height="15" rx="2"/><path d="M17 4l3.6 1.2a1 1 0 0 1 .6 1.3L17 19"/>',
   type: '<path d="M4 7V4h16v3M9 20h6M12 4v16"/>',
   spines: '<rect x="3" y="4" width="4" height="16" rx="1"/><rect x="8.5" y="6" width="3.5" height="14" rx="1"/><rect x="13.5" y="3" width="3" height="17" rx="1"/><path d="M18 6.5l2.8-.8 2 14-2.8.8z"/>',
+  film: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18M3 15h18M7 5v4M12 5v4M17 5v4M7 15v4M12 15v4M17 15v4"/>',
   phone: '<rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/>',
 };
 export const ic = (name, extra = "") => `<svg viewBox="0 0 24 24" ${extra}>${P[name] || ""}</svg>`;

@@ -1007,6 +1007,12 @@ async def diagnostic():
         ("TCGdex (Pokémon)", "GET", "https://api.tcgdex.net/v2/fr/cards", {"name": "dracaufeu", "pagination:itemsPerPage": "1"}, {}, lambda r: '"id"' in r.text),
         ("Scryfall (Magic)", "GET", "https://api.scryfall.com/cards/named", {"fuzzy": "lightning bolt"}, {}, lambda r: '"name"' in r.text),
     ]
+    if cfg("TMDB_API_KEY"):
+        tests.append(("TMDB (films)", "GET", "https://api.themoviedb.org/3/configuration", {"api_key": cfg("TMDB_API_KEY")}, {}, lambda r: '"images"' in r.text))
+    if cfg("REBRICKABLE_API_KEY"):
+        tests.append(("Rebrickable (LEGO)", "GET", "https://rebrickable.com/api/v3/lego/sets/75192-1/", {}, {"Authorization": f"key {cfg('REBRICKABLE_API_KEY')}"}, lambda r: '"set_num"' in r.text))
+    if cfg("BGG_TOKEN"):
+        tests.append(("BoardGameGeek", "GET", "https://boardgamegeek.com/xmlapi2/thing", {"id": "13"}, {"Authorization": f"Bearer {cfg('BGG_TOKEN')}"}, lambda r: "<item" in r.text))
     if cfg("DISCOGS_TOKEN"):
         tests.append(("Discogs", "GET", "https://api.discogs.com/database/search", {"barcode": "724384960650"}, {"Authorization": f"Discogs token={cfg('DISCOGS_TOKEN')}"}, lambda r: '"results"' in r.text))
 
@@ -1042,6 +1048,23 @@ async def diagnostic():
                 out.append({"name": "eBay", "ok": False, "status": 0, "ms": 0, "detail": f"erreur ({type(e).__name__})"})
         else:
             out.append({"name": "eBay", "ok": False, "status": 0, "ms": 0, "detail": "pas de clé (facultatif, conseillé pour les prix)"})
+    # serveurs perso : Komga et Plex
+    from . import komga, plex
+    for name, mod in (("Komga (ton serveur)", komga), ("Plex (ton serveur)", plex)):
+        if not mod.configured():
+            out.append({"name": name, "ok": False, "status": 0, "ms": 0, "detail": "non configuré"})
+            continue
+        import time as _t
+        t0 = _t.time()
+        try:
+            st = await mod.status()
+            n = len(st.get("libraries") or st.get("sections") or [])
+            out.append({"name": name, "ok": bool(st.get("ok")), "status": 200 if st.get("ok") else 0, "ms": int((_t.time() - t0) * 1000),
+                        "detail": f"OK · {n} bibliothèque{'s' if n > 1 else ''}" if st.get("ok") else (st.get("error") or "ne répond pas")})
+        except Exception as e:
+            out.append({"name": name, "ok": False, "status": 0, "ms": 0, "detail": f"erreur ({type(e).__name__})"})
+    for o in out:  # les clés non renseignées ne sont pas des pannes
+        o["optional"] = o["detail"].startswith(("pas de clé", "non configuré"))
     return out
 
 

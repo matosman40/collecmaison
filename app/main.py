@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import io
 import json
+from urllib.parse import quote
 import os
 import re
 import secrets
@@ -17,12 +18,26 @@ from fastapi import BackgroundTasks, FastAPI, File, HTTPException, Request, Uplo
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from . import plex
 from . import cards, catalog, config, db, enrich, komga, providers, tunnel
 from .config import get as cfg
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
-VERSION = "2.9.1"
+VERSION = "2.10.0"
 BUILD = os.environ.get("BUILD_SHA", "")[:7]
+BUILD_DATE = os.environ.get("BUILD_DATE", "")  # ex : 2026-12-15T13:20 (heure de Paris), posé par GitHub Actions
+
+
+def build_label() -> str:
+    d = BUILD_DATE
+    if not d:  # lancement hors image (dev) : date des fichiers
+        d = time.strftime("%Y-%m-%dT%H:%M", time.localtime(os.path.getmtime(__file__)))
+    try:
+        y, m, rest = d.split("-", 2)
+        day, hm = rest.split("T")
+        return f"{day}/{m}/{y} {hm}"
+    except Exception:
+        return d
 
 app = FastAPI(title="CollecMaison", version=VERSION)
 db.init()
@@ -125,7 +140,7 @@ async def health():
 @app.get("/api/meta")
 async def meta():
     return {
-        "version": VERSION + (f" ({BUILD})" if BUILD else ""), "categories": catalog.CATEGORIES, "conditions": catalog.CONDITIONS_GENERAL,
+        "version": VERSION + (f" ({BUILD})" if BUILD else ""), "version_short": VERSION, "build_date": build_label(), "categories": catalog.CATEGORIES, "conditions": catalog.CONDITIONS_GENERAL,
         "conditions_cards": catalog.CONDITIONS_CARDS, "completeness": catalog.COMPLETENESS,
         "statuses": catalog.STATUSES, "card_games": catalog.CARD_GAMES,
         "services": providers.services_status(), "auth": bool(cfg("APP_PASSWORD")),
@@ -385,9 +400,16 @@ async def delete_photo(photo_id: int):
 
 
 # ---------------------------------------------------------------- estimation
+def is_digital(item: dict) -> bool:
+    return item.get("category") == "film" and str(item.get("platform", "")).startswith("Numérique")
+
+
 async def compute_estimate(item: dict):
     """Renvoie {market, adjusted, coef, sources, links}."""
     cat = item.get("category", "autre")
+    if is_digital(item):  # un film acheté sur Apple TV & co ne se revend pas
+        return {"market": None, "adjusted": None, "coef": 1, "sources": [], "resale_net": None, "max_buy": None,
+                "fees": 0, "margin": 0, "links": [], "note": "Achat numérique : lié à ton compte, non revendable"}
     market, sources = None, []
     if cat == "carte" and item.get("game") in cards.DETAIL and item.get("ref_external"):
         try:
@@ -977,8 +999,9 @@ async def put_settings(request: Request):
     body = await request.json()
     config.set_many(body.get("values", {}))
     komga.reset()
+    plex.reset()
     providers._ebay_token.update(value=None, exp=0)
-    r = JSONResponse({"settings": config.public(), "komga": await komga.status()})
+    r = JSONResponse({"settings": config.public(), "komga": await komga.status(), "plex": await plex.status()})
     if "APP_PASSWORD" in body.get("values", {}) and cfg("APP_PASSWORD"):
         r.set_cookie("cm_auth", _token(), max_age=3600 * 24 * 180, httponly=True, samesite="lax")
     return r
@@ -1131,7 +1154,7 @@ async def tunnel_status():
 
 @app.get("/api/diagnostic")
 async def diagnostic():
-    return {"version": VERSION, "build": BUILD, "results": await providers.diagnostic()}
+    return {"version": VERSION, "build": BUILD, "build_date": build_label(), "results": await providers.diagnostic()}
 
 
 # ---------------------------------------------------------------- lecture de code-barres par le serveur (zxing-cpp)
@@ -1186,3 +1209,153 @@ async def update_check():
             pass
     latest = _upd["sha"]
     return {"current": BUILD, "latest": latest, "version": VERSION, "update": bool(BUILD and latest and BUILD != latest)}
+
+
+# ================================================================== vidéothèque : DVD / Blu-ray + Plex + achats numériques
+@app.get("/api/plex/status")
+async def plex_status():
+    return await plex.status()
+
+
+@app.get("/api/plex/thumb")
+async def plex_thumb(path: str, w: int = 300, h: int = 450):
+    if not plex.configured() or not path.startswith("/library/"):
+        raise HTTPException(404)
+    r = await plex.image(path, w, h)
+    if r.status_code != 200:
+        raise HTTPException(404)
+    return Response(r.content, media_type=r.headers.get("content-type", "image/jpeg"), headers={"Cache-Control": "public, max-age=604800"})
+
+
+def _vkey(title, year=""):
+    return f"{plex.norm(title)}|{year or ''}"
+
+
+@app.get("/api/videotheque")
+async def videotheque(source: str = "mix", q: str = "", kind: str = "", refresh: int = 0):
+    """source : mix (tout), physique (DVD/Blu-ray), plex, numerique (achats Apple TV, Google…)."""
+    with db.connect() as c:
+        rows = [db.row_to_dict(r) for r in c.execute("SELECT * FROM items WHERE category='film' AND status NOT IN ('sold','wishlist')")]
+    try:
+        px = await plex.index(force=bool(refresh)) if source in ("mix", "plex") or plex.configured() else []
+    except Exception:
+        px = []
+    groups, order = {}, []
+
+    def grp(title, year):
+        k = plex.norm(title)
+        for g in groups.get(k, []):
+            if not g["year"] or not year or abs(int(g["year"]) - int(year)) <= 1:
+                g["year"] = g["year"] or year
+                return g
+        g = {"title": title, "year": year, "physical": [], "digital": [], "plex": None, "poster": "", "summary": "", "genres": [], "kind": "film"}
+        groups.setdefault(k, []).append(g)
+        order.append(g)
+        return g
+
+    for it in rows:
+        x = it.get("extra") or {}
+        if source == "plex":
+            continue
+        dig = is_digital(it)
+        if source == "physique" and dig or source == "numerique" and not dig:
+            continue
+        g = grp(it["title"], str(it.get("year") or "") if str(it.get("year") or "").isdigit() else "")
+        (g["digital"] if dig else g["physical"]).append({"id": it["id"], "support": it.get("platform", ""), "store": x.get("store", ""),
+                                                          "condition": it.get("condition", ""), "value": it.get("estimated_value")})
+        g["poster"] = g["poster"] or (f"/media/covers/{it['cover_local']}" if it.get("cover_local") else it.get("cover_url", ""))
+        g["summary"] = g["summary"] or x.get("summary", "")
+        if (x.get("kind") or "").startswith(("Série", "Saison")):
+            g["kind"] = "serie"
+    if source in ("mix", "plex"):
+        for p in px:
+            g = grp(p["title"], p["year"])
+            if g["plex"]:  # même titre deux fois dans Plex (versions) : on garde le premier
+                continue
+            g["plex"] = {**p, "url": plex.web_url(p["id"]), "poster": f"/api/plex/thumb?path={quote(p['thumb'], safe='')}" if p.get("thumb") else ""}
+            g["kind"] = p["kind"]
+            g["poster"] = g["poster"] or g["plex"]["poster"]
+            g["summary"] = g["summary"] or p.get("summary", "")
+            g["genres"] = p.get("genres", [])
+            g["year"] = g["year"] or p["year"]
+    elif plex.configured():  # vue physique / numérique : on signale quand même si le titre est aussi dans Plex
+        for g in order:
+            p = plex.match(px, g["title"], g["year"])
+            if p:
+                g["plex"] = {**p, "url": plex.web_url(p["id"]), "poster": f"/api/plex/thumb?path={quote(p['thumb'], safe='')}" if p.get("thumb") else ""}
+                g["poster"] = g["poster"] or g["plex"]["poster"]
+    out = order
+    if kind:
+        out = [g for g in out if g["kind"] == kind]
+    if q:
+        nq = plex.norm(q)
+        out = [g for g in out if nq in plex.norm(g["title"])]
+    out.sort(key=lambda g: plex.norm(g["title"]))
+    counts = {"total": len(out), "physical": sum(1 for g in out if g["physical"]), "digital": sum(1 for g in out if g["digital"]),
+              "plex": sum(1 for g in out if g["plex"]), "both": sum(1 for g in out if g["plex"] and (g["physical"] or g["digital"]))}
+    return {"items": out, "counts": counts, "plex": {"configured": plex.configured(), "count": len(px)}}
+
+
+def _parse_titles(text: str):
+    """Une liste collée (un titre par ligne, « Titre (2010) » accepté) ou un export CSV (Apple, Google…)."""
+    import csv
+    import io as _io
+    lines = [l for l in (text or "").splitlines() if l.strip()]
+    if not lines:
+        return []
+    head = lines[0]
+    out = []
+    if (head.count(",") >= 1 or head.count(";") >= 1 or head.count("\t") >= 1) and re.search(r"(?i)title|titre|item|description|name|nom", head):
+        delim = max([",", ";", "\t"], key=head.count)
+        rd = csv.DictReader(_io.StringIO("\n".join(lines)), delimiter=delim)
+        cols = rd.fieldnames or []
+        tcol = next((c for c in cols if re.search(r"(?i)^(title|titre|item description|item name|content name|nom|name|description)$", c.strip())), None) \
+            or next((c for c in cols if re.search(r"(?i)title|titre|description|name", c)), None)
+        kcol = next((c for c in cols if re.search(r"(?i)content type|type|kind|catégorie|category", c)), None)
+        dcol = next((c for c in cols if re.search(r"(?i)date", c)), None)
+        pcol = next((c for c in cols if re.search(r"(?i)price|prix|amount|montant", c)), None)
+        for r in rd:
+            t = (r.get(tcol) or "").strip() if tcol else ""
+            k = (r.get(kcol) or "") if kcol else ""
+            if not t or (k and not re.search(r"(?i)movie|film|tv|série|serie|season|saison|video|vidéo", k)):
+                continue
+            out.append({"title": t, "kind": "Série" if re.search(r"(?i)tv|série|serie|season|saison", k) else "Film",
+                        "date": (r.get(dcol) or "")[:10] if dcol else "", "price": (r.get(pcol) or "") if pcol else ""})
+    else:
+        for l in lines:
+            m = re.match(r"\s*(.+?)\s*(?:\((\d{4})\))?\s*$", l)
+            out.append({"title": m.group(1), "year": m.group(2) or "", "kind": "Film"})
+    seen, res = set(), []
+    for o in out:
+        o["title"] = re.sub(r"\s+", " ", re.sub(r"(?i)\s*[\(\[](hd|4k|uhd|sd|vf|vost(fr)?|version (française|originale))[\)\]]", "", o["title"])).strip()
+        k = plex.norm(o["title"])
+        if k and k not in seen:
+            seen.add(k)
+            res.append(o)
+    return res
+
+
+@app.post("/api/import/numerique")
+async def import_digital(request: Request, bg: BackgroundTasks):
+    data = await request.json()
+    store = data.get("store") or "Autre"
+    titles = _parse_titles(data.get("text", ""))
+    if not titles:
+        raise HTTPException(400, "Aucun titre trouvé")
+    with db.connect() as c:
+        have = {plex.norm(r["title"]) for r in c.execute("SELECT title, extra FROM items WHERE category='film' AND platform LIKE 'Numérique%'")}
+    created, skipped = [], 0
+    for t in titles[:1000]:
+        if plex.norm(t["title"]) in have:
+            skipped += 1
+            continue
+        price = re.sub(r"[^\d,.]", "", str(t.get("price") or "")).replace(",", ".")
+        d = db.clean_item({"title": t["title"], "category": "film", "platform": "Numérique (acheté en ligne)", "year": t.get("year", ""),
+                           "status": "owned", "condition": "", "purchase_price": float(price) if re.fullmatch(r"\d+(\.\d+)?", price or "") else None,
+                           "purchase_date": t.get("date", ""), "extra": {"store": store, "kind": t.get("kind", "Film")}})
+        with db.connect() as c:
+            cols = ",".join(d.keys())
+            created.append(c.execute(f"INSERT INTO items ({cols}) VALUES ({','.join('?' * len(d))})", list(d.values())).lastrowid)
+    for i in created:
+        bg.add_task(_after_create, i, False)
+    return {"created": len(created), "skipped": skipped, "parsed": len(titles)}

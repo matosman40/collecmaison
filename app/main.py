@@ -24,7 +24,7 @@ from . import series as tvs
 from .config import get as cfg
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
-VERSION = "2.19.0"
+VERSION = "2.19.1"
 BUILD = os.environ.get("BUILD_SHA", "")[:7]
 BUILD_DATE = os.environ.get("BUILD_DATE", "")  # ex : 2026-12-15T13:20 (heure de Paris), posé par GitHub Actions
 
@@ -51,6 +51,10 @@ db.set_setting("secret", SECRET)
 def _token():
     return hmac.new(SECRET.encode(), cfg("APP_PASSWORD").encode(), hashlib.sha256).hexdigest()
 
+
+from starlette.middleware.gzip import GZipMiddleware  # noqa: E402
+
+app.add_middleware(GZipMiddleware, minimum_size=700, compresslevel=5)  # JSON, JS, CSS : 3 à 8 fois plus léger à travers le tunnel
 
 PUBLIC = ("/login", "/static/", "/manifest.webmanifest", "/sw.js", "/api/health")
 
@@ -893,6 +897,9 @@ async def biblio_group(category: str, key: str):
     return _tome_map(items, kseries, kbooks, await _total_hint(items, kseries))
 
 
+_total_tasks: dict = {}
+
+
 async def _total_hint(items, kseries=None) -> int:
     """Série en cours sans total connu : estimation du dernier tome paru (Google Books + BnF), mise en cache."""
     if not items or items[0]["category"] not in ("manga", "bd", "livre_enfant"):
@@ -903,8 +910,17 @@ async def _total_hint(items, kseries=None) -> int:
         if isinstance(x, str):
             x = json.loads(x or "{}")
         title = x.get("series") or providers.series_name(first.get("title", "")) or (kseries or {}).get("title", "")
-        async with providers.client() as cl:
-            return await asyncio.wait_for(covers.series_total(cl, title, first.get("publisher", ""), first["category"]), timeout=25)
+        async def run():
+            async with providers.client() as cl:
+                return await asyncio.wait_for(covers.series_total(cl, title, first.get("publisher", ""), first["category"]), timeout=40)
+        key = f"{title}|{first.get('publisher', '')}"
+        task = _total_tasks.get(key)
+        if task is None or (task.done() and task.exception()):
+            task = _total_tasks[key] = asyncio.ensure_future(run())
+        try:
+            return await asyncio.wait_for(asyncio.shield(task), timeout=3)
+        except asyncio.TimeoutError:
+            return 0
     except Exception:
         return 0
 
@@ -2099,11 +2115,20 @@ async def item_images(item_id: int, q: str = ""):
                             add(d["Poster"].replace("SX300", "SX900"), "IMDb")
                 except Exception:
                     pass
-            jobs += [it_(), tm(), om()]
-        if cat_ not in BOOKISH and cat_ != "film" or len(out) < 4:
-            async def eb():
-                for e in (await providers.ebay_search(cl, q=query, limit=12))[:12]:
-                    add(((e.get("image") or {}).get("imageUrl") or "").replace("s-l225", "s-l1600"), "eBay", e.get("title", ""))
+            async def tv_():
+                for r in (await tvs.search(cl, query))[:8]:
+                    add(r["cover_url"], "TVMaze (séries)", f"{r['title']} {r['year']}")
+            jobs += [it_(), tm(), om(), tv_()]
+
+        async def eb():
+            for e in (await providers.ebay_search(cl, q=query, limit=12))[:12]:
+                add(((e.get("image") or {}).get("imageUrl") or "").replace("s-l225", "s-l1600"), "eBay", e.get("title", ""))
+        if cat_ not in BOOKISH and cat_ != "film":
             jobs.append(eb())
         await asyncio.gather(*jobs, return_exceptions=True)
+        if len(out) < 4 and (cat_ in BOOKISH or cat_ == "film"):  # trop peu d'images : on ajoute eBay en dernier recours
+            try:
+                await asyncio.wait_for(eb(), timeout=8)
+            except Exception:
+                pass
     return {"query": query, "images": out[:36]}

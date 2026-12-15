@@ -385,12 +385,37 @@ async def _cover_for(c, isbn13, isbn10):
 LAST_DIAG: dict = {}
 
 
+async def gather_fast(coros, grace=1.5, hard=7.0):
+    """Lance toutes les sources en parallèle et rend la main dès qu'un résultat est là (+ un court délai de grâce pour les autres),
+    au lieu d'attendre la source la plus lente : une source en panne ne ralentit plus le scan."""
+    tasks = [asyncio.ensure_future(x) for x in coros]
+    pending = set(tasks)
+    loop = asyncio.get_event_loop()
+    start, first = loop.time(), None
+    while pending:
+        now = loop.time()
+        left = hard - (now - start) if first is None else min(hard - (now - start), grace - (now - first))
+        if left <= 0:
+            break
+        done, pending = await asyncio.wait(pending, timeout=left, return_when=asyncio.FIRST_COMPLETED)
+        if first is None and any(not t.cancelled() and t.exception() is None and isinstance(t.result(), dict) and t.result().get("title") for t in done):
+            first = loop.time()
+    for t in pending:
+        t.cancel()
+    out = []
+    for t in tasks:
+        if t.cancelled() or not t.done():
+            out.append(asyncio.TimeoutError())
+        else:
+            out.append(t.exception() or t.result())
+    return out
+
+
 async def books_by_isbn(c, isbn):
     isbn13, isbn10 = isbn_variants(isbn)
     isbns = [isbn13, isbn10]
     names = ("Open Library", "Open Library (recherche)", "Google Books", "BnF", "SUDOC", "Inventaire")
-    results = await asyncio.gather(_ol_books(c, isbns), _ol_search(c, isbns), _google(c, isbns), _bnf(c, isbns),
-                                   _sudoc(c, isbns), _inventaire(c, isbns), return_exceptions=True)
+    results = await gather_fast([_ol_books(c, isbns), _ol_search(c, isbns), _google(c, isbns), _bnf(c, isbns), _sudoc(c, isbns), _inventaire(c, isbns)])
     diag = {}
     for n, r in zip(names, results):
         diag[n] = "trouvé" if isinstance(r, dict) else ("rien" if r is None else f"erreur ({type(r).__name__})")

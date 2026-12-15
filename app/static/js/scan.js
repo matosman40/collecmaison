@@ -150,6 +150,7 @@ export function renderResult(box, res, { onDone } = {}) {
   if (!res.found) {
     box.innerHTML = `<div class="panel result"><h3>Code ${esc(it.barcode)}</h3>${res.diag && Object.values(res.diag).filter((v) => v.startsWith("erreur")).length >= Object.values(res.diag).filter((v) => v !== "pas de clé").length - 1
         ? `<p style="margin-top:0;color:var(--orange);font-weight:600">Ton serveur n'arrive pas à joindre les bases de données. Vérifie sa connexion à Internet : ⚙ Réglages → « Tester les sources ».</p>`
+        : /^97[89]/.test(it.barcode || "") ? `<p class="muted" style="margin-top:0">C'est bien un ISBN de livre${it.publisher ? ` (éditeur probable : <b style="color:var(--text)">${esc(it.publisher)}</b>)` : ""}, mais aucune base gratuite ne le connaît encore. Cherche-le par son titre dans l'onglet « Titre », ou ajoute-le à la main.</p>`
         : `<p class="muted" style="margin-top:0">Aucune base gratuite ne connaît ce code (fréquent pour les jouets et vieux jeux). Regarde les annonces, puis ajoute l'objet à la main.</p>`}
       ${res.diag ? `<p class="muted" style="font-size:12.5px">Sources interrogées : ${Object.entries(res.diag).map(([k, v]) => `${esc(k)} — <b style="color:${v === "rien" ? "var(--muted)" : "var(--orange)"}">${esc(v)}</b>`).join(" · ")}</p>` : ""}
       ${linksHTML(quickLinks(it.barcode, ""))}
@@ -160,7 +161,7 @@ export function renderResult(box, res, { onDone } = {}) {
     const upd = () => ($("#vd", box).innerHTML = verdictHTML(+$("#seen", box).value.replace(",", "."), +$("#ask", box).value.replace(",", ".")));
     $("#ask", box).oninput = upd; $("#seen", box).oninput = upd;
     $("#r-next", box).onclick = done;
-    $("#r-add", box).onclick = () => openItemSheet({ barcode: it.barcode, category: it.category || "autre" }, { onSaved: (i) => { saved(i); done(); } });
+    $("#r-add", box).onclick = () => openItemSheet({ barcode: it.barcode, category: it.category || "autre", publisher: it.publisher || "" }, { onSaved: (i) => { saved(i); done(); } });
     return;
   }
   const c = it.category || "autre";

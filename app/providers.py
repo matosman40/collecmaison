@@ -15,6 +15,7 @@ import time
 from urllib.parse import quote_plus
 
 import httpx
+import xml.etree.ElementTree as ET
 
 from .catalog import guess_category
 
@@ -183,6 +184,180 @@ async def _bnf(c, isbns):
     return None
 
 
+# ---- préfixes ISBN des éditeurs français courants (indice quand aucune base ne connaît le livre)
+ISBN_PUBLISHERS = {
+    "9782723": "Glénat", "9782344": "Glénat", "9782505": "Kana / Dargaud", "9782845": "Pika",
+    "9782355": "Ki-oon", "9782351": "Kurokawa", "9782368": "Kurokawa", "9782840": "Delcourt / Tonkam", "9782756": "Delcourt",
+    "9782877": "Soleil", "9782302": "Soleil", "9782203": "Casterman", "9782800": "Dupuis", "9782803": "Le Lombard",
+    "9782070": "Gallimard", "9782075": "Gallimard Jeunesse", "9782092": "Nathan", "9782010": "Hachette", "9782012": "Hachette",
+    "9782253": "Le Livre de Poche", "9782266": "Pocket", "9782290": "J'ai lu", "9782226": "Albin Michel", "9782020": "Seuil",
+    "9782246": "Grasset", "9782080": "Flammarion", "9782081": "Flammarion", "9782211": "L'École des loisirs", "9782747": "Bayard Jeunesse",
+}
+
+
+def publisher_from_isbn(isbn13: str) -> str:
+    for n in (7, 6):
+        if isbn13[:n] in ISBN_PUBLISHERS:
+            return ISBN_PUBLISHERS[isbn13[:n]]
+    return ""
+
+
+async def _sudoc(c, isbns):
+    """SUDOC (catalogue des bibliothèques universitaires françaises, ABES) : gratuit, sans clé, très complet en manga/BD
+    (série, n° de tome, sous-titre, collection, prix éditeur)."""
+    for i in isbns:
+        if not i:
+            continue
+        r = await c.get(f"https://www.sudoc.fr/services/isbn2ppn/{i}&format=text/json", timeout=12)
+        if r.status_code != 200:
+            continue
+        res = (r.json().get("sudoc") or {}).get("query", {}).get("result")
+        if isinstance(res, list):
+            res = res[0] if res else None
+        ppn = (res or {}).get("ppn")
+        if not ppn:
+            continue
+        x = (await c.get(f"https://www.sudoc.fr/{ppn}.xml", timeout=12, headers={"Accept": "application/xml"})).text
+        root = ET.fromstring(x.encode("utf-8") if isinstance(x, str) else x)
+
+        def sub(tag, code, ind1=None, first=True):
+            vals = []
+            for df in root.iter("datafield"):
+                if df.get("tag") != tag or (ind1 and df.get("ind1") != ind1):
+                    continue
+                for sf in df.iter("subfield"):
+                    if sf.get("code") == code and (sf.text or "").strip():
+                        vals.append(sf.text.strip())
+            return (vals[0] if vals else "") if first else vals
+
+        series, num, part, sub_e = sub("200", "a"), sub("200", "h"), sub("200", "i"), sub("200", "e")
+        if not series:
+            continue
+        title = series
+        if num:
+            title += f" — Tome {num}"
+        if part or sub_e:
+            title += f" : {part or sub_e}"
+        authors = []
+        for tag in ("700", "701", "702"):
+            for df in root.iter("datafield"):
+                if df.get("tag") == tag:
+                    d = {sf.get("code"): (sf.text or "").strip() for sf in df.iter("subfield")}
+                    if d.get("a") and d.get("4", "070") in ("070", "440", "") or tag == "700":
+                        authors.append(f"{d.get('b', '')} {d.get('a', '')}".strip())
+        pub = sub("214", "c") or sub("210", "c")
+        date = sub("214", "d") or sub("210", "d")
+        colls = [v for v in sub("225", "a", first=False) if v.lower() != series.lower()]
+        pages = re.search(r"(\d+)\s*p", sub("215", "a") or "")
+        price = re.search(r"([\d,.]+)\s*(?:EUR|€)", sub("010", "d") or "")
+        extra = {"series": sub("461", "t") or sub("225", "a") or series, "pages": pages.group(1) if pages else "",
+                 "summary": sub("330", "a"), "collection": ", ".join(colls), "language": "Français" if sub("101", "a") == "fre" else ""}
+        if price:
+            extra["retail_price"] = price.group(1).replace(",", ".")
+        return {"title": title, "subtitle": ", ".join(dict.fromkeys(a for a in authors if a))[:120], "publisher": pub,
+                "year": (re.findall(r"\d{4}", date) or [""])[0], "volume": num,
+                "_subjects": f"{' '.join(colls)} {sub('676', 'a')} {sub('606', 'a')}" + (" manga" if "741.5" in sub("676", "a") and ("manga" in " ".join(colls).lower() or "japonais" in sub("200", "g").lower()) else ""),
+                "source": "sudoc", "extra": {k: v for k, v in extra.items() if v}}
+    return None
+
+
+INV = "https://inventaire.io"
+
+
+async def _inventaire(c, isbns):
+    """Inventaire.io (base libre et collaborative, liée à Wikidata) : beaucoup de mangas et BD en français."""
+    i13 = isbns[0]
+    r = await c.get(f"{INV}/api/entities/by-uris", params={"uris": f"isbn:{i13}"}, timeout=12)
+    ents = (r.json().get("entities") or {})
+    ed = next(iter(ents.values()), None)
+    if not ed:
+        return None
+    cl = ed.get("claims") or {}
+    one = lambda k: (cl.get(k) or [""])[0]
+    title = one("wdt:P1476") or next(iter((ed.get("labels") or {}).values()), "")
+    if not title:
+        return None
+    work_uri, pub_uri = one("wdt:P629"), one("wdt:P123")
+    labels, work = {}, {}
+    uris = [u for u in (work_uri, pub_uri) if u]
+    if uris:
+        r2 = await c.get(f"{INV}/api/entities/by-uris", params={"uris": "|".join(uris)}, timeout=12)
+        got = r2.json().get("entities") or {}
+        work = got.get(work_uri) or next((e for u, e in got.items() if u == (r2.json().get("redirects") or {}).get(work_uri)), {}) or {}
+        for u, e in got.items():
+            labels[u] = (e.get("labels") or {}).get("fr") or next(iter((e.get("labels") or {}).values()), "")
+    wcl = work.get("claims") or {}
+    more = [u for u in (wcl.get("wdt:P50") or [])[:3] + (wcl.get("wdt:P179") or [])[:1]]
+    if more:
+        r3 = await c.get(f"{INV}/api/entities/by-uris", params={"uris": "|".join(more), "attributes": "labels"}, timeout=12)
+        for u, e in (r3.json().get("entities") or {}).items():
+            labels[u] = (e.get("labels") or {}).get("fr") or next(iter((e.get("labels") or {}).values()), "")
+    img = one("invp:P2")
+    series = labels.get((wcl.get("wdt:P179") or [""])[0], "")
+    return {"title": title + (f" — {one('wdt:P1680')}" if one("wdt:P1680") else ""),
+            "subtitle": ", ".join(labels.get(a, "") for a in (wcl.get("wdt:P50") or [])[:3] if labels.get(a)),
+            "publisher": labels.get(pub_uri, ""), "year": (one("wdt:P577") or "")[:4],
+            "volume": (wcl.get("wdt:P1545") or [""])[0],
+            "cover_url": f"{INV}/img/entities/{img}" if img else "",
+            "_subjects": " ".join(labels.values()) + (" manga" if "wd:Q21198342" in (wcl.get("wdt:P31") or []) + (wcl.get("wdt:P136") or []) or "wd:Q8274" in (wcl.get("wdt:P136") or []) else ""),
+            "source": "inventaire", "extra": {"series": series} if series else {}}
+
+
+def series_name(title: str) -> str:
+    """« Bleach — Tome 8 : The blade and me » -> « Bleach »"""
+    t = re.split(r"\s+[—–-]\s+|\s*:\s*|,?\s*(?:tome|t\.|vol\.?|volume)\s*\d+", title or "", flags=re.I)[0]
+    return re.sub(r"\s+\d{1,3}$", "", t).strip(" -–—,")
+
+
+async def manga_info(c, series: str):
+    """Fiche de la série : AniList (GraphQL, gratuit, sans clé), puis MangaDex en secours (résumé souvent en français)."""
+    if not series:
+        return None
+    q = """query($s:String){Media(search:$s,type:MANGA,sort:SEARCH_MATCH){id title{romaji english native} description(asHtml:false)
+      genres status volumes chapters averageScore startDate{year} coverImage{extraLarge large} siteUrl}}"""
+    try:
+        r = await c.post("https://graphql.anilist.co", json={"query": q, "variables": {"s": series}}, timeout=10)
+        m = (r.json().get("data") or {}).get("Media")
+        if m:
+            st = {"FINISHED": "Terminée", "RELEASING": "En cours", "HIATUS": "En pause", "CANCELLED": "Arrêtée", "NOT_YET_RELEASED": "À paraître"}
+            return {"series": (m.get("title") or {}).get("romaji") or series, "original_title": (m.get("title") or {}).get("native", ""),
+                    "summary_en": re.sub(r"<[^>]+>|\(Source:.*?\)", "", m.get("description") or "").strip(),
+                    "genres": ", ".join(m.get("genres") or []), "status": st.get(m.get("status"), ""),
+                    "volumes_total": m.get("volumes") or "", "score": f"{m['averageScore']}/100" if m.get("averageScore") else "",
+                    "series_year": (m.get("startDate") or {}).get("year") or "", "cover": (m.get("coverImage") or {}).get("extraLarge", ""),
+                    "anilist": m.get("siteUrl", ""), "source": "anilist"}
+    except Exception:
+        pass
+    try:
+        r = await c.get("https://api.mangadex.org/manga", params={"title": series, "limit": 1, "includes[]": "cover_art"}, timeout=10)
+        d = (r.json().get("data") or [None])[0]
+        if d:
+            a = d["attributes"]
+            cov = next((x for x in d.get("relationships", []) if x.get("type") == "cover_art"), None)
+            return {"series": (a.get("title") or {}).get("en") or series, "summary": (a.get("description") or {}).get("fr", ""),
+                    "summary_en": (a.get("description") or {}).get("en", ""),
+                    "genres": ", ".join(t["attributes"]["name"].get("en", "") for t in a.get("tags", []) if t["attributes"].get("group") == "genre"),
+                    "status": {"completed": "Terminée", "ongoing": "En cours", "hiatus": "En pause", "cancelled": "Arrêtée"}.get(a.get("status"), ""),
+                    "volumes_total": a.get("lastVolume") or "", "series_year": a.get("year") or "",
+                    "cover": f"https://uploads.mangadex.org/covers/{d['id']}/{cov['attributes']['fileName']}" if cov and cov.get("attributes") else "",
+                    "source": "mangadex"}
+    except Exception:
+        pass
+    return None
+
+
+def apply_manga_info(res: dict, mi: dict):
+    ex = res.setdefault("extra", {})
+    if not ex.get("summary"):
+        ex["summary"] = mi.get("summary") or mi.get("summary_en", "")
+    for k in ("genres", "status", "volumes_total", "score", "original_title", "series_year"):
+        if mi.get(k) and not ex.get(k):
+            ex[k] = str(mi[k])
+    ex.setdefault("series", mi.get("series", ""))
+    if not res.get("cover_url") and mi.get("cover"):
+        res["cover_url"] = mi["cover"]
+
+
 async def _cover_for(c, isbn13, isbn10):
     for url in ([f"https://covers.openlibrary.org/b/isbn/{isbn13}-L.jpg?default=false"] +
                 ([f"https://images-na.ssl-images-amazon.com/images/P/{isbn10}.08.LZZZZZZZ.jpg"] if isbn10 else [])):
@@ -201,8 +376,9 @@ LAST_DIAG: dict = {}
 async def books_by_isbn(c, isbn):
     isbn13, isbn10 = isbn_variants(isbn)
     isbns = [isbn13, isbn10]
-    names = ("Open Library", "Open Library (recherche)", "Google Books", "BnF")
-    results = await asyncio.gather(_ol_books(c, isbns), _ol_search(c, isbns), _google(c, isbns), _bnf(c, isbns), return_exceptions=True)
+    names = ("Open Library", "Open Library (recherche)", "Google Books", "BnF", "SUDOC", "Inventaire")
+    results = await asyncio.gather(_ol_books(c, isbns), _ol_search(c, isbns), _google(c, isbns), _bnf(c, isbns),
+                                   _sudoc(c, isbns), _inventaire(c, isbns), return_exceptions=True)
     diag = {}
     for n, r in zip(names, results):
         diag[n] = "trouvé" if isinstance(r, dict) else ("rien" if r is None else f"erreur ({type(r).__name__})")
@@ -211,7 +387,7 @@ async def books_by_isbn(c, isbn):
     if not found:
         return None
     # le titre et l'auteur de la 1re source fiable, le reste complété par les autres
-    order = {"googlebooks": 0, "openlibrary": 1, "bnf": 2}
+    order = {"sudoc": 0, "googlebooks": 1, "bnf": 2, "inventaire": 3, "openlibrary": 4}
     found.sort(key=lambda r: order.get(r["source"], 9))
     res = dict(found[0])
     res["extra"] = dict(res.get("extra") or {})
@@ -229,14 +405,28 @@ async def books_by_isbn(c, isbn):
         res["cover_url"] = big
     txt = f"{res.get('publisher', '')} {res.get('_subjects', '')} {res.get('title', '')} {res.get('extra', {}).get('genres', '')}".lower()
     res["category"] = book_category(txt, int(res.get("extra", {}).get("pages") or 0))
-    for t in [res["title"]] + [f["title"] for f in found[1:]]:  # le n° de tome est souvent dans le titre d'une seule source
+    for t in ([] if res.get("volume") else [res["title"]] + [f["title"] for f in found[1:]]):  # le n° de tome est souvent dans le titre d'une seule source
         m = re.search(r"(?:tome|t\.|vol\.?|volume)\s*(\d+)", t, re.I) or re.search(r"\b(\d{1,3})$", t)
         if m:
             res["volume"] = m.group(1)
             break
+    if not res.get("publisher"):
+        res["publisher"] = publisher_from_isbn(isbn13)
+    if res["category"] == "livre" and publisher_from_isbn(isbn13) in ("Glénat", "Kana / Dargaud", "Pika", "Ki-oon", "Kurokawa", "Delcourt / Tonkam") \
+            and re.search(r"(?i)manga|shonen|shōnen|seinen|shojo|shôjo|741\.5", txt):
+        res["category"] = "manga"
+    if res["category"] == "manga":
+        try:
+            mi = await manga_info(c, res.get("extra", {}).get("series") or series_name(res["title"]))
+            if mi:
+                apply_manga_info(res, mi)
+                res["sources_found"] = [f["source"] for f in found] + [mi["source"]]
+                diag["Fiche série (AniList/MangaDex)"] = "trouvé"
+        except Exception:
+            pass
     res.pop("_subjects", None)
     res["barcode"] = isbn13
-    res["sources_found"] = [f["source"] for f in found]
+    res.setdefault("sources_found", [f["source"] for f in found])
     return res
 
 
@@ -715,6 +905,9 @@ async def _probe(coro):
 
 async def identify_barcode(code: str):
     code = re.sub(r"[^\dXx]", "", code).upper()
+    addon = ""
+    if re.fullmatch(r"\d{15}|\d{18}", code):   # EAN + supplément : prix (livres US) ou n° du numéro (magazines)
+        code, addon = code[:13], code[13:]
     isbn = is_isbn(code)
     diag = {}
     async with client() as c:
@@ -748,6 +941,17 @@ async def identify_barcode(code: str):
                     for k in ("subtitle", "publisher", "year", "cover_url"):
                         if m.get(k) and not best.get(k):
                             best[k] = m[k]
+        if not best and isbn:  # aucune base ne connaît ce livre : on garde au moins l'ISBN et l'éditeur probable
+            i13 = isbn_variants(code)[0]
+            pub = publisher_from_isbn(i13)
+            best = {"title": "", "publisher": pub, "category": "manga" if pub in ("Pika", "Ki-oon", "Kurokawa") else "livre",
+                    "source": "isbn", "barcode": i13, "_partial": True}
+        if best and isbn and best.get("source") not in ("isbn",) and best.get("category") not in ("livre", "manga", "bd", "livre_enfant", "livre_bebe"):
+            i13 = isbn_variants(code)[0]   # trouvé par eBay / UPCitemdb / le web : c'est quand même un livre
+            best.setdefault("publisher", publisher_from_isbn(i13))
+            if not best.get("publisher"):
+                best["publisher"] = publisher_from_isbn(i13)
+            best["category"] = book_category(f"{best.get('title', '')} {best.get('publisher', '')}")
         if is_periodical(code):  # un magazine reste un magazine, quel que soit le nom trouvé
             if best:
                 best["category"] = "magazine"
@@ -758,6 +962,10 @@ async def identify_barcode(code: str):
                 m = re.search(r"(?:n[°o.]?|numéro|#)\s*(\d+)", best.get("title", ""), re.I)
                 if m and not best.get("volume"):
                     best["volume"] = m.group(1)
+                if addon and not best.get("volume") and 0 < int(addon) < 1000:
+                    best["volume"] = str(int(addon))
+                if addon:
+                    best.setdefault("extra", {})["issue_code"] = addon
             for cand in (get("UPCitemdb"), get("eBay"), get("Open Facts (objets, alimentaire, beauté)")):
                 if cand and best.get("category") == "autre" and cand.get("category") != "autre":
                     best["category"] = cand["category"]
@@ -776,6 +984,10 @@ async def diagnostic():
         ("Open Library", "GET", "https://openlibrary.org/api/books", {"bibkeys": "ISBN:9782070422647", "format": "json", "jscmd": "data"}, {}, lambda r: "ISBN:9782070422647" in r.text),
         ("Google Books", "GET", "https://www.googleapis.com/books/v1/volumes", {"q": "isbn:9782070422647", **({"key": cfg("GOOGLE_BOOKS_API_KEY")} if cfg("GOOGLE_BOOKS_API_KEY") else {})}, {}, lambda r: '"items"' in r.text),
         ("BnF", "GET", "https://catalogue.bnf.fr/api/SRU", {"version": "1.2", "operation": "searchRetrieve", "query": 'bib.isbn all "9782070422647"', "recordSchema": "dublincore", "maximumRecords": "1"}, {"Accept": "application/xml"}, lambda r: "dc:title" in r.text),
+        ("SUDOC (bibliothèques FR)", "GET", "https://www.sudoc.fr/services/isbn2ppn/9782723448505&format=text/json", {}, {}, lambda r: "ppn" in r.text),
+        ("Inventaire.io", "GET", "https://inventaire.io/api/entities/by-uris", {"uris": "isbn:9782723448505"}, {}, lambda r: '"entities"' in r.text),
+        ("AniList (mangas)", "POST", "https://graphql.anilist.co", {"query": "{Media(search:\"bleach\",type:MANGA){id}}"}, {}, lambda r: '"Media"' in r.text),
+        ("MangaDex", "GET", "https://api.mangadex.org/manga", {"title": "bleach", "limit": 1}, {}, lambda r: '"data"' in r.text),
         ("MusicBrainz", "GET", "https://musicbrainz.org/ws/2/release/", {"query": "barcode:724384960650", "fmt": "json"}, {}, lambda r: '"releases"' in r.text and '"count":0' not in r.text),
         ("UPCitemdb", "GET", "https://api.upcitemdb.com/prod/trial/lookup", {"upc": "045496590420"}, {}, lambda r: '"items"' in r.text and '"items":[]' not in r.text),
         ("Open Products Facts", "GET", "https://world.openproductsfacts.org/api/v2/product/3017620422003.json", {}, {}, lambda r: r.status_code < 500),
@@ -795,7 +1007,7 @@ async def diagnostic():
         import time as _t
         t0 = _t.time()
         try:
-            r = await c.request(method, url, params=params, headers=hdr, timeout=15)
+            r = (await c.post(url, json=params, headers=hdr, timeout=15)) if method == "POST" else await c.request(method, url, params=params, headers=hdr, timeout=15)
             ok = r.status_code < 400 and check(r)
             return {"name": name, "ok": ok, "status": r.status_code, "ms": int((_t.time() - t0) * 1000),
                     "detail": "OK" if ok else (f"HTTP {r.status_code}" + (" (quota / trop de requêtes)" if r.status_code == 429 else " (accès refusé)" if r.status_code in (401, 403) else "") if r.status_code >= 400 else "répond, mais résultat inattendu")}

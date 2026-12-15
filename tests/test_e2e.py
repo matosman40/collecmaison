@@ -31,6 +31,8 @@ def handler(req: httpx.Request):
                                                                  "publishers": [{"name": "Glénat"}], "publish_date": "2000"}})
     if "googleapis.com/books" in u and ("9782070422647" in u or "207042264X" in u):
         return httpx.Response(429, json={"error": {"message": "quota"}})
+    if "googleapis.com/books" in u and "27234000" in u:
+        return httpx.Response(200, json={})
     if "googleapis.com/books" in u:
         return httpx.Response(200, json={"items": [{"volumeInfo": {"title": "One Piece", "description": "<p>Luffy veut devenir roi des pirates.</p>",
                                                                    "pageCount": 208, "categories": ["Comics"], "language": "fr",
@@ -44,6 +46,23 @@ def handler(req: httpx.Request):
             return httpx.Response(200, text="<srw:searchRetrieveResponse><srw:record><oai_dc:dc><dc:title>La fin de l'Éternité / Isaac Asimov ; trad. de l'américain par Michel Ligny et Claude Carme</dc:title>"
                                             "<dc:creator>Asimov, Isaac (1920-1992). Auteur du texte</dc:creator><dc:publisher>Gallimard (Paris)</dc:publisher><dc:date>2002</dc:date></oai_dc:dc></srw:record></srw:searchRetrieveResponse>")
         return httpx.Response(200, text="<srw:searchRetrieveResponse><srw:numberOfRecords>0</srw:numberOfRecords></srw:searchRetrieveResponse>")
+    # ---- SUDOC / Inventaire / AniList (Bleach 8, inconnu ailleurs)
+    if "sudoc.fr/services/isbn2ppn/9782723448505" in u:
+        return httpx.Response(200, json={"sudoc": {"query": {"isbn": "9782723448505", "result": {"ppn": "084208937"}}}})
+    if "sudoc.fr/084208937.xml" in u:
+        return httpx.Response(200, text="""<record><datafield tag="010" ind1="#" ind2="#"><subfield code="a">978-2-7234-4850-5</subfield><subfield code="d">6,40 EUR</subfield></datafield>
+<datafield tag="101" ind1="1" ind2="#"><subfield code="a">fre</subfield></datafield>
+<datafield tag="200" ind1="1" ind2="#"><subfield code="a">Bleach</subfield><subfield code="h">8</subfield><subfield code="i">The blade and me</subfield><subfield code="f">Tite Kubo</subfield><subfield code="g">trad. du japonais</subfield></datafield>
+<datafield tag="214" ind1="#" ind2="0"><subfield code="a">Grenoble</subfield><subfield code="c">Glénat</subfield><subfield code="d">DL 2004</subfield></datafield>
+<datafield tag="215" ind1="#" ind2="#"><subfield code="a">1 vol. (191 p.)</subfield></datafield>
+<datafield tag="225" ind1="1" ind2="#"><subfield code="a">Bleach</subfield><subfield code="v">8</subfield></datafield>
+<datafield tag="225" ind1="2" ind2="#"><subfield code="a">Shonen manga</subfield></datafield>
+<datafield tag="676" ind1="#" ind2="#"><subfield code="a">741.5</subfield></datafield>
+<datafield tag="700" ind1="#" ind2="1"><subfield code="a">Kubo</subfield><subfield code="b">Taito</subfield><subfield code="4">070</subfield></datafield></record>""")
+    if "graphql.anilist.co" in u:
+        return httpx.Response(200, json={"data": {"Media": {"title": {"romaji": "BLEACH", "native": "ブリーチ"}, "description": "Ichigo Kurosaki voit les esprits.",
+                                                            "genres": ["Action", "Supernatural"], "status": "FINISHED", "volumes": 74, "averageScore": 76,
+                                                            "startDate": {"year": 2001}, "coverImage": {"extraLarge": "https://anilist/bleach.jpg"}}}})
     if "oauth2/token" in u:
         return httpx.Response(200, json={"access_token": "tok", "expires_in": 7200})
     if "item_summary/search" in u and "3760099990017" in u:
@@ -122,6 +141,16 @@ r = c.get("/api/lookup/barcode/9782070422647").json()
 ok(r["found"] and r["item"]["title"] == "La fin de l'Éternité" and r["item"]["subtitle"] == "Isaac Asimov" and r["item"]["publisher"] == "Gallimard",
    "Asimov, La fin de l'Éternité (Folio) trouvé via la BnF")
 ok(r["item"]["category"] == "livre", "classé en livre")
+
+# manga que seul le SUDOC connaît, complété par AniList
+r = c.get("/api/lookup/barcode/9782723448505").json()
+it = r["item"]
+ok(r["found"] and it["title"] == "Bleach — Tome 8 : The blade and me" and it["volume"] == "8" and it["publisher"] == "Glénat", "Bleach 8 trouvé via le SUDOC")
+ok(it["category"] == "manga" and it["extra"]["status"] == "Terminée" and it["extra"]["volumes_total"] == "74" and it["extra"]["retail_price"] == "6.40", "fiche série AniList + prix éditeur")
+ok(r["diag"].get("SUDOC") == "trouvé", "SUDOC dans le diagnostic")
+# ISBN inconnu partout : on garde l'éditeur probable
+r = c.get("/api/lookup/barcode/9782723400008").json()
+ok(r["item"]["publisher"] == "Glénat" and r["item"]["category"] == "manga", "ISBN peu connu : éditeur deviné par le préfixe, classé en livre/manga")
 
 # objet quelconque : une bougie, reconnue par la recherche web et la fiche du magasin
 r = c.get("/api/lookup/barcode/3760099990017").json()

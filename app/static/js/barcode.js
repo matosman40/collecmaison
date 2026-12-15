@@ -10,7 +10,13 @@ export function validCode(code) {
     const s = d.reverse().reduce((a, v, i) => a + v * (i % 2 === 0 ? 3 : 1), 0);
     return (10 - (s % 10)) % 10 === chk;
   }
+  if (/^\d{13}(\d{2}|\d{5})$/.test(c)) return validCode(c.slice(0, 13));   // EAN + supplément (n° de magazine)
   return /^[0-9A-Z\-. ]{6,}$/i.test(c);                 // Code 128 / 39
+}
+// plusieurs codes sur l'objet (ISBN imprimé + étiquette de prix abîmée…) : l'ISBN d'abord
+export function bestCode(codes) {
+  const ok = (codes || []).filter(validCode);
+  return ok.find((c) => /^97[89]\d{10}/.test(c)) || ok[0] || null;
 }
 
 let zx = null;
@@ -46,7 +52,7 @@ export async function serverDecode(blob) {
   const r = await fetch("/api/decode", { method: "POST", body: fd });
   if (!r.ok) return null;
   const { codes } = await r.json();
-  return (codes || []).find(validCode) || null;
+  return bestCode(codes) || null;
 }
 
 export class Scanner {
@@ -139,7 +145,7 @@ export class Scanner {
           const fd = new FormData(); fd.append("file", blob, "frame.jpg");
           const r = await fetch("/api/decode", { method: "POST", body: fd });
           this.stats.last = r.ok ? "répond" : `erreur ${r.status}`;
-          if (r.ok) { this.stats.serverOk++; code = ((await r.json()).codes || []).find(validCode) || null; }
+          if (r.ok) { this.stats.serverOk++; code = bestCode((await r.json()).codes) || null; }
         }
         if (code && this.running && !this.paused) this.onCode(code);
       } catch (e) {} finally { this.busy = false; }

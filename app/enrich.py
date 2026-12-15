@@ -5,7 +5,7 @@ import re
 import xml.etree.ElementTree as ET
 
 from .config import get as cfg
-from .providers import client, clean_title
+from .providers import client, clean_title, manga_info, series_name, _sudoc, isbn_variants
 
 
 def _strip(t):
@@ -53,6 +53,31 @@ async def _books(c, it):
                 if not extra.get("summary"):
                     desc = d.get("description")
                     extra["summary"] = desc.get("value", "") if isinstance(desc, dict) else (desc or "")
+        except Exception:
+            pass
+    if len(isbn) in (10, 13):  # SUDOC : série, tome, collection, prix éditeur (livres français)
+        try:
+            sd = await _sudoc(c, list(isbn_variants(isbn)))
+            if sd:
+                for k, v in (sd.get("extra") or {}).items():
+                    if v and not extra.get(k):
+                        extra[k] = v
+                for k in ("publisher", "year", "volume"):
+                    if sd.get(k) and not out.get(k):
+                        out[k] = sd[k]
+        except Exception:
+            pass
+    if it.get("category") == "manga":  # fiche de la série : genres, statut, nb de tomes, note, résumé
+        try:
+            mi = await manga_info(c, (it.get("extra") or {}).get("series") or extra.get("series") or series_name(it.get("title", "")))
+            if mi:
+                if not extra.get("summary"):
+                    extra["summary"] = mi.get("summary") or mi.get("summary_en", "")
+                for k in ("genres", "status", "volumes_total", "score", "original_title", "series"):
+                    if mi.get(k) and not extra.get(k):
+                        extra[k] = str(mi[k])
+                if not out.get("cover_url") and mi.get("cover"):
+                    out["cover_url"] = mi["cover"]
         except Exception:
             pass
     return out, extra

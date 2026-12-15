@@ -21,7 +21,7 @@ from . import cards, catalog, config, db, enrich, komga, providers, tunnel
 from .config import get as cfg
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
-VERSION = "2.8.2"
+VERSION = "2.9.0"
 BUILD = os.environ.get("BUILD_SHA", "")[:7]
 
 app = FastAPI(title="CollecMaison", version=VERSION)
@@ -1152,7 +1152,11 @@ async def decode_barcode(file: UploadFile = File(...)):
     for scale in (1.0, 0.6, 1.6):
         im = img if scale == 1.0 else img.resize((max(1, int(img.width * scale)), max(1, int(img.height * scale))))
         try:
-            res = zxingcpp.read_barcodes(im, formats=wanted, try_rotate=True, try_downscale=True)
+            try:
+                res = zxingcpp.read_barcodes(im, formats=wanted, try_rotate=True, try_downscale=True,
+                                             ean_add_on_symbol=zxingcpp.EanAddOnSymbol.Read)
+            except (TypeError, AttributeError):
+                res = zxingcpp.read_barcodes(im, formats=wanted, try_rotate=True, try_downscale=True)
         except TypeError:
             res = zxingcpp.read_barcodes(im)
         for r in res:
@@ -1161,6 +1165,8 @@ async def decode_barcode(file: UploadFile = File(...)):
                 codes.append(t)
         if codes:
             break
+    codes = [c.replace(" ", "") for c in codes]
+    codes.sort(key=lambda c: 0 if c[:3] in ("978", "979") else 1)   # l'ISBN avant une étiquette de prix mal lue
     return {"codes": codes}
 
 

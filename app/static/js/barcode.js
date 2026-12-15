@@ -51,14 +51,41 @@ export async function serverDecode(blob) {
 
 export class Scanner {
   constructor(video, onCode) { this.video = video; this.onCode = onCode; this.running = false; this.canvas = document.createElement("canvas"); this.sc = document.createElement("canvas"); this.last = ""; this.hits = 0; this.n = 0; this.busy = false; }
-  async start() {
-    this.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+  // liste des caméras arrière ; sur Android, l'objectif principal s'appelle souvent « camera2 0 »
+  static async cameras() {
+    try {
+      const all = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput");
+      const back = all.filter((d) => /back|rear|arrière|environment|camera2 0|caméra arrière/i.test(d.label));
+      return back.length ? back : all;
+    } catch (e) { return []; }
+  }
+  static bestCamera(list) {
+    const saved = (() => { try { return localStorage.getItem("cm.cam"); } catch (e) { return null; } })();
+    if (saved && list.some((d) => d.deviceId === saved)) return saved;
+    const main = list.find((d) => /camera2 0\b|camera 0\b|0, facing back/i.test(d.label))
+      || list.find((d) => /back|arrière/i.test(d.label) && !/ultra|wide|grand|tele|télé|macro|depth|profondeur|\b0\.5|zoom/i.test(d.label));
+    return main ? main.deviceId : null;
+  }
+  async start(deviceId) {
+    this.stats = { frames: 0, server: 0, serverOk: 0, last: "" };
+    const base = { width: { ideal: 1920 }, height: { ideal: 1080 } };
+    let video = deviceId ? { ...base, deviceId: { exact: deviceId } } : { ...base, facingMode: { ideal: "environment" } };
+    if (!deviceId) {
+      // 1re ouverture : on demande l'accès, puis on choisit l'objectif principal s'il est reconnaissable
+      this.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video });
+      const best = Scanner.bestCamera(await Scanner.cameras());
+      const cur = this.stream.getVideoTracks()[0].getSettings().deviceId;
+      if (best && best !== cur) { this.stream.getTracks().forEach((t) => t.stop()); video = { ...base, deviceId: { exact: best } }; this.stream = null; }
+    }
+    if (!this.stream) this.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video });
     this.video.srcObject = this.stream;
     this.video.setAttribute("playsinline", ""); this.video.muted = true;
     await this.video.play();
     this.track = this.stream.getVideoTracks()[0];
     this.caps = (this.track.getCapabilities && this.track.getCapabilities()) || {};
     try { if (this.caps.focusMode?.includes("continuous")) await this.track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }); } catch (e) {}
+    this.deviceId = this.track.getSettings().deviceId;
+    this.label = this.track.label || "";
     this.native = await nativeDetector();
     this.engine = this.native ? "natif" : window.ZXing ? "ZXing" : "aucun";
     this.running = true;
@@ -79,7 +106,7 @@ export class Scanner {
   async loop() {
     while (this.running) {
       if (!this.paused && this.video.readyState >= 2) {
-        let code = null;
+        let code = null; this.stats.frames++;
         try { code = await this.decodeFrame(); } catch (e) {}
         if (code && validCode(code)) {
           // ZXing : on attend deux lectures identiques pour éviter les erreurs ; le détecteur natif est fiable du premier coup
@@ -98,11 +125,18 @@ export class Scanner {
       const v = this.video, vw = v.videoWidth, vh = v.videoHeight; if (!vw) continue;
       this.busy = true;
       try {
-        const sx = vw * 0.04, sw = vw * 0.92, sy = vh * 0.22, sh = vh * 0.56, s = Math.min(1, 1400 / sw);
+        const sx = vw * 0.04, sw = vw * 0.92, sy = vh * 0.2, sh = vh * 0.6, s = Math.min(1, 1800 / sw);
         const c = this.sc; c.width = Math.round(sw * s); c.height = Math.round(sh * s);
         c.getContext("2d").drawImage(v, sx, sy, sw, sh, 0, 0, c.width, c.height);
         const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.85));
-        const code = blob && !this.paused ? await serverDecode(blob) : null;
+        this.stats.server++;
+        let code = null;
+        if (blob && !this.paused) {
+          const fd = new FormData(); fd.append("file", blob, "frame.jpg");
+          const r = await fetch("/api/decode", { method: "POST", body: fd });
+          this.stats.last = r.ok ? "répond" : `erreur ${r.status}`;
+          if (r.ok) { this.stats.serverOk++; code = ((await r.json()).codes || []).find(validCode) || null; }
+        }
         if (code && this.running && !this.paused) this.onCode(code);
       } catch (e) {} finally { this.busy = false; }
     }

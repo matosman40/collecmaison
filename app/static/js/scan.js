@@ -43,15 +43,16 @@ function drawCode() {
           <label class="btn">📸 Photo du code<input type="file" accept="image/*" capture="environment" hidden id="snap"></label></div></div></div>
         <div class="frame hidden" id="frame"><i></i><i></i><i></i><i></i></div>
         <div class="cam-bar hidden" id="cam-bar"><span class="pill" id="cam-stop">■ Arrêter</span>
-          <span class="row" style="gap:6px"><span class="pill hidden" id="cam-zoom">🔍 ×2</span><span class="pill hidden" id="cam-torch">🔦</span>
+          <span class="row" style="gap:6px"><span class="pill hidden" id="cam-switch">🔄 Objectif</span><span class="pill hidden" id="cam-zoom">🔍 ×2</span><span class="pill hidden" id="cam-torch">🔦</span>
           <label class="pill" style="margin:0">📸<input type="file" accept="image/*" capture="environment" hidden id="snap2"></label></span></div></div>
-      <p class="muted" id="cam-tip" style="font-size:12.5px;margin:-4px 2px 12px">Astuce : tiens le code bien à plat, à 10-15 cm, dans le cadre. Si ça ne lit pas, utilise 📸 : une photo nette se lit presque toujours.</p>
+      <div class="muted hidden" id="cam-diag" style="font-size:11.5px;margin:-4px 2px 8px;font-family:ui-monospace,monospace"></div>
+      <p class="muted" id="cam-tip" style="font-size:12.5px;margin:0 2px 12px">Astuce : tiens le code à <b>20-30 cm</b> (trop près, l'image est floue), bien éclairé, dans le cadre. Image floue ? Touche 🔄 pour changer d'objectif. Sinon 📸 : une photo nette se lit presque toujours.</p>
       <form class="row" id="manual" style="margin-bottom:6px"><input class="input grow" id="mcode" placeholder="Ou tape le code / l'ISBN" inputmode="numeric" autocomplete="off" style="flex:1;min-width:0"><button class="btn primary">OK</button></form>
     </div><div><div id="result"></div>
       <div class="panel" id="recent-p"><div class="row" style="margin-bottom:10px"><div class="h3 grow" style="margin:0">Derniers scans</div><button class="btn sm ghost" id="clr">Effacer</button></div><div class="list" id="recent"></div></div>
     </div></div>`;
   bindMode(box);
-  $("#cam-go").onclick = startCamera;
+  $("#cam-go").onclick = () => startCamera();
   $("#cam-stop").onclick = async () => { await stopCamera(); $("#idle").classList.remove("hidden"); $("#frame").classList.add("hidden"); $("#cam-bar").classList.add("hidden"); };
   const onSnap = async (e) => {
     const f = e.target.files[0]; if (!f) return; e.target.value = "";
@@ -76,17 +77,36 @@ async function loadRecent() {
   } catch (e) {}
 }
 
-async function startCamera() {
+let diagT = null;
+async function startCamera(deviceId) {
   if (!window.isSecureContext) { toast("La caméra demande une adresse https : ouvre l'appli avec ce lien"); return openPhoneSheet(); }
   if (!navigator.mediaDevices?.getUserMedia) return toast("Ce navigateur ne donne pas accès à la caméra : utilise 📸 Photo du code");
   try {
     await stopCamera();
-    qr = await new Scanner($("#vid"), (c) => onCode(c)).start();
+    qr = await new Scanner($("#vid"), (c) => onCode(c)).start(typeof deviceId === "string" ? deviceId : undefined);
     $("#idle").classList.add("hidden"); $("#frame").classList.remove("hidden"); $("#cam-bar").classList.remove("hidden");
     if (qr.hasTorch) { const t = $("#cam-torch"); t.classList.remove("hidden"); let on = false; t.onclick = async () => { on = !on; await qr.torch(on); t.style.background = on ? "var(--gold)" : ""; }; }
     if (qr.hasZoom) { const z = $("#cam-zoom"); z.classList.remove("hidden"); let zz = 1; z.onclick = async () => { zz = zz === 1 ? 2 : 1; await qr.zoom(zz); z.textContent = zz === 1 ? "🔍 ×2" : "🔍 ×1"; }; }
+    const cams = await Scanner.cameras();
+    if (cams.length > 1) {
+      const sw = $("#cam-switch"); sw.classList.remove("hidden");
+      sw.onclick = async () => {
+        const i = cams.findIndex((c) => c.deviceId === qr.deviceId), next = cams[(i + 1) % cams.length];
+        try { localStorage.setItem("cm.cam", next.deviceId); } catch (e) {}
+        toast(next.label || "Objectif suivant");
+        startCamera(next.deviceId);
+      };
+    }
+    const d = $("#cam-diag"); d.classList.remove("hidden");
+    clearInterval(diagT);
+    diagT = setInterval(() => {
+      if (!qr) return clearInterval(diagT);
+      const v = $("#vid"), s = qr.stats;
+      d.textContent = `v${S.meta.version} · lecteur ${qr.engine} · ${v.videoWidth}×${v.videoHeight} · ${s.frames} images · serveur ${s.serverOk}/${s.server}${s.last ? ` (${s.last})` : ""} · ${(qr.label || "caméra").slice(0, 40)}${cams.length > 1 ? ` · ${cams.length} objectifs` : ""}`;
+    }, 700);
   } catch (e) {
     qr = null; $("#idle").classList.remove("hidden");
+    if (typeof deviceId === "string") { try { localStorage.removeItem("cm.cam"); } catch (er) {} }
     toast(e.name === "NotAllowedError" ? "Autorise la caméra dans les réglages du navigateur" : "Caméra indisponible : " + (e.message || e));
   }
 }

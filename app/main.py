@@ -21,7 +21,7 @@ from . import cards, catalog, config, db, enrich, komga, providers, tunnel
 from .config import get as cfg
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
-VERSION = "2.8.0"
+VERSION = "2.8.1"
 BUILD = os.environ.get("BUILD_SHA", "")[:7]
 
 app = FastAPI(title="CollecMaison", version=VERSION)

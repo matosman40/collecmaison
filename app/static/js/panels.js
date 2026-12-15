@@ -19,7 +19,8 @@ export function detectPanels(img, rtl, key) {
 function run(img, rtl) {
   const W0 = img.naturalWidth || img.width, H0 = img.naturalHeight || img.height;
   if (!W0 || !H0) return [];
-  const sc = Math.min(1, 360 / W0);
+  // résolution suffisante pour garder les traits fins des bordures de cases
+  const sc = Math.min(1, 720 / W0);
   const w = Math.max(8, Math.round(W0 * sc)), h = Math.max(8, Math.round(H0 * sc));
   const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
   const g = cv.getContext("2d", { willReadFrequently: true });
@@ -35,12 +36,16 @@ function run(img, rtl) {
   for (let x = 0; x < w; x++) { cnt(gray[x]); cnt(gray[(h - 1) * w + x]); }
   for (let y = 0; y < h; y++) { cnt(gray[y * w]); cnt(gray[y * w + w - 1]); }
   const dark = black > white && black > tot * 0.3;
-  const bg = dark ? 10 : 245;
-  const isBg = dark ? (i) => gray[i] < 48 : (i) => gray[i] > 207;
+  // « encre » = tout ce qui n'est pas le fond ; on l'épaissit pour boucher les petits trous des bordures,
+  // sinon le fond blanc « coule » à l'intérieur des cases claires (ciel, fond blanc)
+  const ink0 = new Uint8Array(N);
+  for (let i = 0; i < N; i++) ink0[i] = dark ? (gray[i] > 60 ? 1 : 0) : (gray[i] < 215 ? 1 : 0);
+  const r = Math.max(1, Math.round(w / 480));
+  const ink = dilate(ink0, w, h, r);
 
-  // gouttières : remplissage depuis le bord à travers les pixels de fond
+  // gouttières : remplissage depuis le bord à travers ce qui n'est pas de l'encre
   const gut = new Uint8Array(N), stack = [];
-  const push = (i) => { if (!gut[i] && isBg(i)) { gut[i] = 1; stack.push(i); } };
+  const push = (i) => { if (!gut[i] && !ink[i]) { gut[i] = 1; stack.push(i); } };
   for (let x = 0; x < w; x++) { push(x); push((h - 1) * w + x); }
   for (let y = 0; y < h; y++) { push(y * w); push(y * w + w - 1); }
   while (stack.length) {
@@ -48,19 +53,115 @@ function run(img, rtl) {
     if (x > 0) push(i - 1); if (x < w - 1) push(i + 1);
     if (i >= w) push(i - w); if (i < N - w) push(i + w);
   }
-  // les gouttières doivent couvrir une part raisonnable de la page, sinon méthode de secours
   let gutN = 0; for (let i = 0; i < N; i++) gutN += gut[i];
-  let boxes = [];
-  if (gutN > N * 0.04 && gutN < N * 0.85) boxes = islands(gut, w, h).flatMap((b) => refine(b, gut, w, h, 0));
-  if (boxes.length < 2) boxes = xycut(gray, bg, w, h);
+  let boxes = framedCut(ink0, w, h, gut).map((b) => ({ ...b, x0: b.x0 - r, y0: b.y0 - r, x1: b.x1 + r, y1: b.y1 + r }));
+  if (boxes.length < 2 && gutN > N * 0.03 && gutN < N * 0.85) boxes = islands(gut, w, h).flatMap((b) => refine(b, gut, w, h, 0));
+  if (boxes.length < 2) boxes = xycut(gray, dark ? 10 : 245, w, h);
   boxes = clean(boxes, w, h);
-  if (boxes.length < 2 || boxes.length > 16) return [];
+  if (boxes.length < 2 || boxes.length > 14) return [];
   const ordered = order(boxes, rtl, w, h);
-  const pad = 0.01;
+  const pad = 0.006;
   return ordered.map((b) => ({
-    x: Math.max(0, (b.x0 - w * pad) / sc), y: Math.max(0, (b.y0 - h * pad) / sc),
-    w: Math.min(W0, (b.x1 - b.x0 + 2 * w * pad) / sc), h: Math.min(H0, (b.y1 - b.y0 + 2 * h * pad) / sc),
+    x: Math.max(0, (b.x0 + r - w * pad) / sc), y: Math.max(0, (b.y0 + r - h * pad) / sc),
+    w: Math.min(W0, (b.x1 - b.x0 - 2 * r + 2 * w * pad) / sc), h: Math.min(H0, (b.y1 - b.y0 - 2 * r + 2 * h * pad) / sc),
   }));
+}
+
+// Découpe récursive le long des vraies gouttières : une bande (presque) vide, qu'une bulle peut traverser en partie,
+// et bordée d'au moins un côté par le trait d'un cadre de case (ou assez large pour ne pas être un simple ciel blanc).
+function framedCut(ink, w, h, gut) {
+  const out = [];
+  const lineInk = (r, horiz, i) => {
+    let c = 0;
+    if (horiz) { const o = (r.y0 + i) * w; for (let x = r.x0; x < r.x1; x++) c += ink[o + x]; }
+    else { for (let y = r.y0; y < r.y1; y++) c += ink[y * w + r.x0 + i]; }
+    return c;
+  };
+  const trim = (r) => {
+    const t = { ...r };
+    const tol = (n) => Math.max(1, n * 0.01);
+    while (t.y1 - t.y0 > 4 && lineInk(t, true, 0) <= tol(t.x1 - t.x0)) t.y0++;
+    while (t.y1 - t.y0 > 4 && lineInk(t, true, t.y1 - t.y0 - 1) <= tol(t.x1 - t.x0)) t.y1--;
+    while (t.x1 - t.x0 > 4 && lineInk(t, false, 0) <= tol(t.y1 - t.y0)) t.x0++;
+    while (t.x1 - t.x0 > 4 && lineInk(t, false, t.x1 - t.x0 - 1) <= tol(t.y1 - t.y0)) t.x1--;
+    return t;
+  };
+  const rec = (r0, horizFirst, depth) => {
+    const r = trim(r0);
+    const rw = r.x1 - r.x0, rh = r.y1 - r.y0;
+    if (rw < w * 0.1 || rh < h * 0.06) return;
+    // on cherche les gouttières dans les deux sens et on garde le sens le plus « propre » :
+    // une vraie gouttière est longée par les cadres des cases (au-dessus/au-dessous ou à gauche/à droite)
+    let pick = null;
+    if (depth < 8) for (const horiz of [horizFirst, !horizFirst]) {
+      const len = horiz ? rh : rw, span = horiz ? rw : rh;
+      const prof = new Float32Array(len);
+      for (let i = 0; i < len; i++) prof[i] = lineInk(r, horiz, i) / span;
+      const minGap = Math.max(2, Math.round((horiz ? h : w) * 0.004));
+      const wide = (horiz ? h : w) * 0.016;
+      const minPart = (horiz ? h : w) * 0.07;
+      const at = (i2, j) => horiz ? (r.y0 + i2) * w + r.x0 + j : (r.y0 + j) * w + r.x0 + i2;
+      const cuts = [];
+      for (let i = 0, st = -1; i <= len; i++) {
+        const empty = i < len && prof[i] <= 0.2;              // au moins 80 % de blanc : une bulle peut déborder
+        if (empty && st < 0) st = i;
+        if (!empty && st >= 0) {
+          const en = i;
+          if (en - st >= minGap && st >= minPart && len - en >= minPart) {
+            // la bande communique-t-elle avec le fond de page ? (un blanc dans une case est fermé par son cadre)
+            let open = 0, tot = 0;
+            for (let i2 = st; i2 < en; i2++) for (let j = 0; j < span; j += 2) { const idx = at(i2, j); if (!ink[idx]) { tot++; open += gut[idx]; } }
+            // part de la longueur longée par un cadre juste avant ou juste après la bande
+            let bord = 0;
+            const k0 = Math.max(4, Math.round((horiz ? h : w) * 0.008));
+            for (let j = 0; j < span; j += 2) {
+              let hit = false;
+              for (let k = 1; k <= k0 && !hit; k++) { if (st - k >= 0 && ink[at(st - k, j)]) hit = true; if (en - 1 + k < len && ink[at(en - 1 + k, j)]) hit = true; }
+              if (hit) bord++;
+            }
+            bord /= Math.ceil(span / 2);
+            if (tot > 0 && open / tot >= 0.35 && (bord >= 0.6 || (en - st >= wide && bord >= 0.25))) cuts.push([st, en, bord]);
+          }
+          st = -1;
+        }
+      }
+      if (cuts.length) {
+        const sc = Math.min(...cuts.map((c) => c[2]));
+        if (!pick || sc > pick.sc + 0.05) pick = { horiz, cuts, sc };
+      }
+    }
+    if (pick) {
+      const { horiz, cuts } = pick, len = horiz ? rh : rw;
+      let prev = 0;
+      const parts = [];
+      for (const [a, b] of cuts) { parts.push([prev, a]); prev = b; }
+      parts.push([prev, len]);
+      for (const [a, b] of parts) rec(horiz ? { x0: r.x0, x1: r.x1, y0: r.y0 + a, y1: r.y0 + b } : { y0: r.y0, y1: r.y1, x0: r.x0 + a, x1: r.x0 + b }, !horiz, depth + 1);
+      return;
+    }
+    let n = 0; for (let y = r.y0; y < r.y1; y += 2) for (let x = r.x0; x < r.x1; x += 2) n += ink[y * w + x];
+    out.push({ ...r, n: n * 4 });
+  };
+  rec({ x0: 0, y0: 0, x1: w, y1: h }, true, 0);
+  return out;
+}
+
+// dilatation carrée rapide (deux passes séparables)
+function dilate(src, w, h, r) {
+  const tmp = new Uint8Array(w * h), out = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    let run = -1e9;
+    for (let x = 0; x < w; x++) { if (src[y * w + x]) run = x; if (x - run <= r) tmp[y * w + x] = 1; }
+    run = 1e9;
+    for (let x = w - 1; x >= 0; x--) { if (src[y * w + x]) run = x; if (run - x <= r) tmp[y * w + x] = 1; }
+  }
+  for (let x = 0; x < w; x++) {
+    let run = -1e9;
+    for (let y = 0; y < h; y++) { if (tmp[y * w + x]) run = y; if (y - run <= r) out[y * w + x] = 1; }
+    run = 1e9;
+    for (let y = h - 1; y >= 0; y--) { if (tmp[y * w + x]) run = y; if (run - y <= r) out[y * w + x] = 1; }
+  }
+  return out;
 }
 
 // îlots (composantes connexes) hors gouttières
@@ -88,7 +189,7 @@ function islands(gut, w, h) {
 // une ligne ou une colonne est presque entièrement faite de gouttière
 function refine(b, gut, w, h, depth) {
   const bw = b.x1 - b.x0, bh = b.y1 - b.y0;
-  if (depth > 3 || bw < w * 0.15 || bh < h * 0.1) return [b];
+  if (depth > 3 || bw < w * 0.2 || bh < h * 0.12) return [b];
   for (const horiz of [true, false]) {
     const len = horiz ? bh : bw, span = horiz ? bw : bh;
     const ratio = new Float32Array(len);
@@ -97,19 +198,23 @@ function refine(b, gut, w, h, depth) {
       for (let j = 0; j < span; j++) c += horiz ? gut[(b.y0 + i) * w + b.x0 + j] : gut[(b.y0 + j) * w + b.x0 + i];
       ratio[i] = c / span;
     }
-    const cuts = []; let st = -1;
-    for (let i = 0; i <= len; i++) {
-      const g = i < len && ratio[i] > 0.72;
+    // part minimale : 22 % de l'îlot et 12 % de la page dans ce sens
+    const minPart = Math.max(len * 0.22, (horiz ? h : w) * 0.12);
+    let best = null;
+    for (let i = 0, st = -1; i <= len; i++) {
+      const g = i < len && ratio[i] > 0.9;
       if (g && st < 0) st = i;
-      if (!g && st >= 0) { if (i - st >= 2 && st > len * 0.08 && i < len * 0.92) cuts.push([st, i]); st = -1; }
+      if (!g && st >= 0) {
+        if (i - st >= 3 && st >= minPart && len - i >= minPart) { const sc = i - st; if (!best || sc > best[2]) best = [st, i, sc]; }
+        st = -1;
+      }
     }
-    if (cuts.length) {
-      const parts = []; let prev = 0;
-      for (const [a, c] of cuts) { parts.push([prev, a]); prev = c; }
-      parts.push([prev, len]);
-      return parts.filter(([a, c]) => c - a > len * 0.06).flatMap(([a, c]) => refine(horiz
-        ? { x0: b.x0, x1: b.x1, y0: b.y0 + a, y1: b.y0 + c, n: b.n * (c - a) / len }
-        : { y0: b.y0, y1: b.y1, x0: b.x0 + a, x1: b.x0 + c, n: b.n * (c - a) / len }, gut, w, h, depth + 1));
+    if (best) {
+      const [a, c] = best;
+      const A = horiz ? { ...b, y1: b.y0 + a } : { ...b, x1: b.x0 + a };
+      const B = horiz ? { ...b, y0: b.y0 + c } : { ...b, x0: b.x0 + c };
+      A.n = b.n / 2; B.n = b.n / 2;
+      return [...refine(A, gut, w, h, depth + 1), ...refine(B, gut, w, h, depth + 1)];
     }
   }
   return [b];
@@ -161,23 +266,28 @@ function clean(boxes, w, h) {
       }
     }
   }
-  // bandeaux trop fins (titre coupé en deux, légende) : rattachés à la boîte voisine au-dessus / en dessous
+  // morceaux trop fins (bande d'une case, titre coupé, légende) : rattachés à la case voisine qui les touche
+  const thin = (a) => (a.y1 - a.y0) < h * 0.09 || (a.x1 - a.x0) < w * 0.14 || area(a) < w * h * 0.025;
   changed = true;
   while (changed) {
     changed = false;
     for (let i = 0; i < bs.length && !changed; i++) {
       const a = bs[i];
-      if (a.y1 - a.y0 > h * 0.09) continue;
+      if (!thin(a) || bs.length < 2) continue;
+      let bestJ = -1, bestScore = -1;
       for (let j = 0; j < bs.length; j++) {
         if (i === j) continue;
         const b = bs[j];
-        const ov = Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) / Math.min(a.x1 - a.x0, b.x1 - b.x0);
-        const gap = Math.max(a.y0, b.y0) - Math.min(a.y1, b.y1);
-        if (ov > 0.6 && gap < h * 0.03) {
-          bs[j] = { x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1), n: a.n + b.n };
-          bs.splice(i, 1); changed = true; break;
-        }
+        const ovx = Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) / Math.min(a.x1 - a.x0, b.x1 - b.x0);
+        const ovy = Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0)) / Math.min(a.y1 - a.y0, b.y1 - b.y0);
+        const gapY = Math.max(a.y0, b.y0) - Math.min(a.y1, b.y1), gapX = Math.max(a.x0, b.x0) - Math.min(a.x1, b.x1);
+        const score = ovx > 0.5 && gapY < h * 0.04 ? ovx : ovy > 0.5 && gapX < w * 0.04 ? ovy : -1;
+        if (score > bestScore) { bestScore = score; bestJ = j; }
       }
+      if (bestJ < 0) { if (area(a) < w * h * 0.025) { bs.splice(i, 1); changed = true; } continue; }
+      const b = bs[bestJ];
+      bs[bestJ] = { x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1), n: a.n + b.n };
+      bs.splice(i, 1); changed = true;
     }
   }
   return bs;

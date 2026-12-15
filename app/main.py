@@ -18,12 +18,12 @@ from fastapi import BackgroundTasks, FastAPI, File, HTTPException, Request, Uplo
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import plex, shelf
+from . import covers, plex, shelf
 from . import cards, catalog, config, db, enrich, komga, providers, tunnel
 from .config import get as cfg
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
-VERSION = "2.13.0"
+VERSION = "2.14.0"
 BUILD = os.environ.get("BUILD_SHA", "")[:7]
 BUILD_DATE = os.environ.get("BUILD_DATE", "")  # ex : 2026-12-15T13:20 (heure de Paris), posé par GitHub Actions
 
@@ -231,13 +231,19 @@ async def create_item(request: Request, bg: BackgroundTasks):
             c.execute("INSERT INTO price_history(item_id, market_value, estimated_value, source) VALUES (?,?,?,?)",
                       (item_id, d.get("market_value"), d.get("estimated_value"), d.get("value_source", "")))
         it = _item_full(c, item_id)
-    bg.add_task(_after_create, item_id, d.get("estimated_value") is None and data.get("auto_estimate", True))
+    bg.add_task(_after_create, item_id, d.get("estimated_value") is None and data.get("auto_estimate", True), bool(d.get("cover_url")))
     return it
 
 
-async def _after_create(item_id: int, estimate: bool):
+async def _after_create(item_id: int, estimate: bool, had_cover: bool = True):
     try:
         await enrich_item(item_id)
+    except Exception:
+        pass
+    try:  # un tome ajouté sans image : la recherche générale a pu prendre la jaquette d'un autre tome -> on vérifie
+        with db.connect() as c:
+            r = c.execute("SELECT volume, category FROM items WHERE id=?", (item_id,)).fetchone()
+        await fix_cover(item_id, force=bool(r and r["volume"] and r["category"] in BOOKISH and not had_cover))
     except Exception:
         pass
     with db.connect() as c:
@@ -891,6 +897,26 @@ def _tome_map(items, kseries, kbooks):
             return (1, 0)
     lst = sorted(tomes.values(), key=sortkey)
     nums = [float(t["number"]) for t in lst if t["number"] != "?" and float(t["number"]).is_integer()]
+    total = 0
+    for it in items:
+        x = it.get("extra") or {}
+        if isinstance(x, str):
+            try:
+                x = json.loads(x or "{}")
+            except Exception:
+                x = {}
+        try:
+            total = max(total, int(float(x.get("volumes_total") or 0)))
+        except Exception:
+            pass
+        sstatus = x.get("status") or locals().get("sstatus", "")
+    try:
+        total = max(total, int(((kseries or {}).get("total_books")) or 0))
+    except Exception:
+        pass
+    if total and total < 400:
+        nums.append(float(total))
+    sstatus = locals().get("sstatus", "") or ((kseries or {}).get("status") or "").replace("ENDED", "Terminée").replace("ONGOING", "En cours").replace("HIATUS", "En pause").replace("ABANDONED", "Arrêtée")
     missing = []
     if nums:
         have_phys = {float(t["number"]) for t in lst if t["physical"] and t["number"] != "?"}
@@ -900,7 +926,7 @@ def _tome_map(items, kseries, kbooks):
         "title": (kseries or {}).get("title") or providers.series_name(first.get("title", "")) or first.get("title", ""),
         "category": first.get("category", "manga"), "authors": (kseries or {}).get("authors") or first.get("subtitle", ""),
         "publisher": first.get("publisher", "") or (kseries or {}).get("publisher", ""), "summary": (kseries or {}).get("summary", ""),
-        "komga": kseries, "tomes": lst, "missing_physical": missing,
+        "komga": kseries, "tomes": lst, "missing_physical": missing, "volumes_total": total, "status": sstatus,
         "physical_count": sum(1 for t in lst if t["physical"]), "komga_count": sum(1 for t in lst if t["komga"]),
         "value": round(sum((p["value"] or 0) * (p["quantity"] or 1) for t in lst for p in t["physical"]), 2),
         "cover": next((p["cover"] for t in lst for p in t["physical"] if p["cover"]), "") or ((kseries or {}).get("thumb") or ""),
@@ -1576,3 +1602,114 @@ async def _match_list(items):
         b["owned_id"] = mine.get(plex.norm(t))
         b["series"] = (b["match"].get("extra") or {}).get("series") or providers.series_name(t)
     return {"books": books, "read": len(items)}
+
+
+# ================================================================== jaquettes : une image par tome, recherchée sur internet
+def _series_of(it):
+    x = it.get("extra") or {}
+    if isinstance(x, str):
+        try:
+            x = json.loads(x or "{}")
+        except Exception:
+            x = {}
+    return (x.get("series") or providers.series_name(it.get("title", "")) or it.get("title", "")).strip()
+
+
+async def fix_cover(item_id: int, force: bool = False) -> bool:
+    """Donne au livre sa propre jaquette : un tome de série ne doit pas reprendre l'image de la série ou d'un autre tome."""
+    with db.connect() as c:
+        it = db.row_to_dict(c.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone())
+        if not it or it["category"] not in BOOKISH:
+            return False
+        vol = komga.vol_number(it.get("volume")) if it.get("volume") else ""
+        shared = False
+        if it.get("cover_url") and vol:
+            for r in c.execute("SELECT id, volume, title, extra FROM items WHERE cover_url=? AND id!=? AND category=?", (it["cover_url"], item_id, it["category"])):
+                if komga.vol_number(r["volume"]) != vol:
+                    shared = True
+                    break
+            if not shared:  # couverture de la série (AniList, MangaDex sans tome) : pas celle du tome
+                shared = any(k in it["cover_url"] for k in ("anilist", "s4.anilist.co")) or "mangadex" in it["cover_url"] and ".512." not in it["cover_url"]
+    if it.get("cover_url") and not shared and not force:
+        return False
+    if it.get("photo") and not force:
+        return False
+    async with providers.client() as cl:
+        res = await covers.find(cl, _series_of(it) if vol else it["title"], vol, it.get("barcode", ""), it.get("publisher", ""), it["category"])
+    if not res["url"] or res["url"] == it.get("cover_url"):
+        return False
+    with db.connect() as c:
+        c.execute("UPDATE items SET cover_url=?, cover_local='', barcode=CASE WHEN barcode='' THEN ? ELSE barcode END WHERE id=?",
+                  (res["url"], res.get("isbn") or "", item_id))
+    await _download_cover(item_id, res["url"])
+    return True
+
+
+_cov = {"running": False, "done": 0, "total": 0, "fixed": 0, "current": ""}
+
+
+@app.post("/api/covers/run")
+async def covers_run(request: Request, bg: BackgroundTasks):
+    """Cherche les jaquettes manquantes ou en double (tous les livres, ou une série : {category, key})."""
+    body = await request.json() if (await request.body()) else {}
+    if _cov["running"]:
+        return _cov
+    with db.connect() as c:
+        rows = [db.row_to_dict(r) for r in c.execute(f"SELECT * FROM items WHERE category IN ({','.join('?' * len(BOOKISH))}) AND status!='sold'", BOOKISH)]
+    if body.get("key"):
+        rows = [r for r in rows if _series_key(r) == body["key"] and (not body.get("category") or r["category"] == body["category"])]
+    count = {}
+    for r in rows:
+        if r.get("cover_url"):
+            count[r["cover_url"]] = count.get(r["cover_url"], 0) + 1
+    todo = [r["id"] for r in rows if not r.get("cover_url") or (r.get("volume") and count.get(r["cover_url"], 0) > 1) or body.get("force")]
+    _cov.update(running=True, done=0, total=len(todo), fixed=0, current="")
+
+    async def job():
+        sem = asyncio.Semaphore(3)
+
+        async def one(i):
+            async with sem:
+                try:
+                    if await fix_cover(i, force=bool(body.get("force"))):
+                        _cov["fixed"] += 1
+                except Exception:
+                    pass
+                _cov["done"] += 1
+        try:
+            await asyncio.gather(*[one(i) for i in todo])
+        finally:
+            _cov["running"] = False
+    bg.add_task(job)
+    return _cov
+
+
+@app.get("/api/covers/status")
+async def covers_status():
+    return _cov
+
+
+@app.get("/api/cover/img")
+async def cover_img(series: str, vol: str = "", publisher: str = "", category: str = "manga"):
+    """Jaquette d'un tome qu'on n'a pas (tomes manquants d'une série) : redirection vers l'image trouvée."""
+    async with providers.client() as cl:
+        res = await covers.find(cl, series, vol, "", publisher, category)
+    if not res["url"]:
+        raise HTTPException(404)
+    return RedirectResponse(res["url"], status_code=302, headers={"Cache-Control": "public, max-age=86400"})
+
+
+@app.post("/api/series/wishlist")
+async def series_wishlist(request: Request, bg: BackgroundTasks):
+    """Met les tomes manquants d'une série dans les envies."""
+    b = await request.json()
+    made = []
+    for v in b.get("volumes", [])[:300]:
+        d = db.clean_item({"category": b.get("category", "manga"), "title": f"{b['title']} — Tome {v}", "volume": str(v), "status": "wishlist",
+                           "publisher": b.get("publisher", ""), "subtitle": b.get("authors", ""), "extra": {"series": b["title"]}})
+        with db.connect() as c:
+            cols = ",".join(d.keys())
+            made.append(c.execute(f"INSERT INTO items ({cols}) VALUES ({','.join('?' * len(d))})", list(d.values())).lastrowid)
+    for i in made:
+        bg.add_task(fix_cover, i)
+    return {"created": len(made)}

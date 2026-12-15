@@ -34,14 +34,14 @@ export async function viewReader(bookId) {
   const all = load();
   const R0 = b.reading || {};
   function R0_mode(bb) { return (bb.reading || {}).mode || ""; }
-  const P = { mode: R0.mode || auto, double: !!R0.double, panels: !!R0.panels, pdir: R0.pdir || "auto", overview: false, fit: "screen", ...(all.default || {}) };
+  const P = { mode: R0.mode || auto, double: !!R0.double, panels: !!R0.panels, pdir: R0.pdir || "auto", mini: true, overview: false, fit: "screen", ...(all.default || {}) };
   // par défaut on va directement à la 1re case ; la vue « page entière d'abord » seulement si choisie explicitement
   if (!(all.default && all.default.ovSet)) P.overview = false;
   if (P.panels && P.mode === "webtoon") P.mode = P.pdir === "rtl" ? "rtl" : "ltr";
   let scope = R0.scope && R0.scope !== "auto" ? R0.scope : "series";
   const folder = (b.series_path || "").replace(/\\/g, "/").replace(/\/[^/]+\/?$/, "");
   const scopeKey = (sc) => (sc === "series" ? b.series_id : sc === "path" ? (R0.scope === "path" && R0.prefix ? R0.prefix : folder) : b.library_id);
-  const persistDevice = () => { all.default = { ...(all.default || {}), fit: P.fit, overview: P.overview }; saveAll(all); };
+  const persistDevice = () => { all.default = { ...(all.default || {}), fit: P.fit, overview: P.overview, mini: P.mini }; saveAll(all); };
   const persist = () => {
     persistDevice();
     api("/api/reading-prefs", { method: "PUT", body: { scope, key: scopeKey(scope), prefs: { mode: P.mode, panels: P.panels, double: P.double, pdir: P.pdir } } }).catch(() => {});
@@ -56,6 +56,7 @@ export async function viewReader(bookId) {
   R.innerHTML = `
     <div class="stage" id="stage"></div><div class="scroll hidden" id="scroll"></div>
     <div class="pv hidden" id="pv"><img id="pvimg" alt=""><div class="pmask" id="pmask"></div></div><div class="pmap hidden" id="pmap"></div>
+    <div class="pmini hidden" id="pmini" title="Glisse le cadre pour recadrer la vignette"><img id="pmimg" alt="" draggable="false"><div class="pmv" id="pmv"></div></div>
     <div class="zone l" data-z="l"></div><div class="zone c" data-z="c"></div><div class="zone r" data-z="r"></div>
     <button class="narrow l" id="ar-l" aria-label="Précédent"></button><button class="narrow r" id="ar-r" aria-label="Suivant"></button>
     <div class="dirhint" id="dirhint">➜</div>
@@ -157,7 +158,34 @@ export async function viewReader(bookId) {
     pmask.style.transition = animate ? "all .5s cubic-bezier(.2,.8,.2,1)" : "none";
     pvimg.style.transform = `translate(${tx}px, ${ty}px) scale(${s})`;
     Object.assign(pmask.style, { left: `${tx + rect.x * s}px`, top: `${ty + rect.y * s}px`, width: `${rect.w * s}px`, height: `${rect.h * s}px` });
+    lastRect = rect;
+    drawMini(rect, animate);
   }
+  // mini-page : la page entière sur le côté, avec le cadre de la vignette ; on le fait glisser pour recadrer
+  let lastRect = null, miniDrag = false;
+  const pmini = $("#pmini", R), pmv = $("#pmv", R), pmimg = $("#pmimg", R);
+  function drawMini(rect, animate) {
+    const on = P.mini && P.panels && !pv.classList.contains("hidden") && pvimg.naturalWidth;
+    pmini.classList.toggle("hidden", !on);
+    if (!on) return;
+    if (pmimg.getAttribute("src") !== pvimg.getAttribute("src")) pmimg.src = pvimg.getAttribute("src");
+    const nw = pvimg.naturalWidth, nh = pvimg.naturalHeight;
+    pmini.style.aspectRatio = `${nw} / ${nh}`;
+    pmv.style.transition = animate && !miniDrag ? "all .5s cubic-bezier(.2,.8,.2,1)" : "none";
+    Object.assign(pmv.style, { left: `${(rect.x / nw) * 100}%`, top: `${(rect.y / nh) * 100}%`, width: `${(rect.w / nw) * 100}%`, height: `${(rect.h / nh) * 100}%` });
+  }
+  const miniMove = (e) => {
+    if (!lastRect) return;
+    const b = pmini.getBoundingClientRect(), nw = pvimg.naturalWidth, nh = pvimg.naturalHeight;
+    const px = ((e.clientX - b.left) / b.width) * nw, py = ((e.clientY - b.top) / b.height) * nh;
+    const w = Math.min(lastRect.w, nw), h = Math.min(lastRect.h, nh);
+    fitTo({ x: Math.max(0, Math.min(nw - w, px - w / 2)), y: Math.max(0, Math.min(nh - h, py - h / 2)), w, h }, false);
+  };
+  pmini.addEventListener("pointerdown", (e) => { e.stopPropagation(); e.preventDefault(); miniDrag = true; pmini.setPointerCapture(e.pointerId); miniMove(e); });
+  pmini.addEventListener("pointermove", (e) => { if (miniDrag) { e.stopPropagation(); miniMove(e); } });
+  const miniUp = (e) => { if (!miniDrag) return; e.stopPropagation(); miniDrag = false; };
+  pmini.addEventListener("pointerup", miniUp); pmini.addEventListener("pointercancel", miniUp);
+  pmini.addEventListener("click", (e) => e.stopPropagation());
   const whole = () => ({ x: 0, y: 0, w: pvimg.naturalWidth, h: pvimg.naturalHeight });
   function showPanelsPage(atEnd) {
     stage.classList.add("hidden"); pv.classList.remove("hidden");
@@ -217,6 +245,7 @@ export async function viewReader(bookId) {
   }
 
   function render() {
+    if (!P.panels) $("#pmini", R)?.classList.add("hidden");
     const mb = $("#r-map", R); if (mb) mb.style.display = P.panels && P.mode !== "webtoon" ? "" : "none";
     if (mapOn) showMap(false);
     scroll.classList.add("hidden"); scroll.innerHTML = ""; pv.classList.add("hidden"); stage.classList.remove("hidden");
@@ -289,6 +318,7 @@ export async function viewReader(bookId) {
       <div class="switch-line" data-o="panels"><span class="switch ${P.panels ? "on" : ""}"></span><span><b style="color:var(--text)">Vignette par vignette</b><br>Les cases sont détectées et agrandies une à une, dans le sens de lecture</span></div>
       <div class="h3" style="margin-top:12px">Ordre des cases</div>
       <div class="seg full" id="pdir">${[["auto", "Auto (selon le mode)"], ["ltr", "➡ BD : gauche → droite"], ["rtl", "⬅ Manga : droite → gauche"]].map(([k, l]) => `<button data-d="${k}" class="${P.pdir === k ? "on" : ""}" style="font-size:12.5px;white-space:normal">${l}</button>`).join("")}</div>
+      <div class="switch-line" data-o="mini"><span class="switch ${P.mini ? "on" : ""}"></span><span>Mini-page sur le côté pour recadrer la vignette (glisse le cadre)</span></div>
       <div class="switch-line" data-o="overview"><span class="switch ${P.overview ? "on" : ""}"></span><span>Montrer d'abord la page entière avant ses cases</span></div>
       <div class="switch-line" data-o="double"><span class="switch ${P.double ? "on" : ""}"></span><span>Double page (téléphone à l'horizontale ou ordinateur)</span></div>
       <div class="h3" style="margin-top:14px">Ajustement</div>
@@ -300,7 +330,7 @@ export async function viewReader(bookId) {
       <p class="muted" style="font-size:12.5px;margin-top:14px">Le mode est enregistré sur le serveur (identique sur tous tes appareils). Commandes : touche à droite / à gauche de l'écran ou glisse le doigt ; au centre pour afficher les menus.</p>`);
     $("#scope", sh).onclick = (e) => { const bt = e.target.closest("button"); if (!bt) return; scope = bt.dataset.s; $$("#scope button", sh).forEach((x) => x.classList.toggle("on", x === bt)); persist(); toast("Réglage appliqué à " + bt.textContent); };
     $("#m-list", sh).onclick = (e) => { const li = e.target.closest(".mode-li"); if (!li) return; P.mode = li.dataset.m; if (P.mode === "webtoon" && P.panels) { P.panels = false; toast("Webtoon : défilement continu, sans découpage en cases"); } persist(); closeSheet(); render(); };
-    $$(".switch-line", sh).forEach((l) => (l.onclick = () => { const k = l.dataset.o; P[k] = !P[k]; $(".switch", l).classList.toggle("on", P[k]); if (k === "overview") { all.default = { ...(all.default || {}), ovSet: true }; persistDevice(); } else persist(); render(); }));
+    $$(".switch-line", sh).forEach((l) => (l.onclick = () => { const k = l.dataset.o; P[k] = !P[k]; $(".switch", l).classList.toggle("on", P[k]); if (k === "overview") { all.default = { ...(all.default || {}), ovSet: true }; persistDevice(); } else if (k === "mini") persistDevice(); else persist(); render(); }));
     $("#pdir", sh).onclick = (e) => { const bt = e.target.closest("button"); if (!bt) return; P.pdir = bt.dataset.d; $$("#pdir button", sh).forEach((x) => x.classList.toggle("on", x === bt)); persist(); render(); };
     $("#fit", sh).onclick = (e) => { const bt = e.target.closest("button"); if (!bt) return; P.fit = bt.dataset.f; $$("#fit button", sh).forEach((x) => x.classList.toggle("on", x === bt)); persistDevice(); render(); };
   };

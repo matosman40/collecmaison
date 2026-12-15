@@ -305,4 +305,15 @@ op = [b for b in r["books"] if b["series"].lower().startswith("one piece")]
 ok(len(op) == 4 and {b["volume"] for b in op} == {"1", "2", "3", "36"} and all("Tome" in b["match"]["title"] for b in op), "tomes de One Piece regroupés dans la série")
 ok(any(b["match"]["category"] == "film" and b["match"]["platform"] == "Blu-ray" for b in r["books"]), "film reconnu en Blu-ray")
 
+# ---- jaquettes : recherche par tome (sans planter), tomes manquants jusqu'au total de la série
+import time as _tm
+st = c.post("/api/covers/run", json={}).json()
+for _ in range(50):
+    if not c.get("/api/covers/status").json()["running"]:
+        break
+    _tm.sleep(0.2)
+ok(not c.get("/api/covers/status").json()["running"], "recherche des jaquettes terminée")
+w = c.post("/api/series/wishlist", json={"title": "Bleach", "category": "manga", "volumes": ["1", "4"]}).json()
+ok(w["created"] == 2, "tomes manquants mis en envies")
+
 print("\nTout est bon.")

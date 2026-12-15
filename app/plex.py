@@ -90,8 +90,11 @@ async def index(force=False):
     if not st.get("ok"):
         return _cache["items"]
     items = []
+    chosen = {x.strip() for x in (cfg("PLEX_SECTIONS") or "").split(",") if x.strip()}
     async with client(40) as c:
         for sec in st["sections"]:
+            if chosen and str(sec["key"]) not in chosen:
+                continue
             r = await c.get(f"{base()}/library/sections/{sec['key']}/all")
             if r.status_code != 200:
                 continue

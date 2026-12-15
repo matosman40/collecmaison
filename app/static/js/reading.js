@@ -100,21 +100,27 @@ export async function viewSerie(source, a, b) {
             <h1>${esc(d.title)}</h1><div class="by">${esc([d.authors, d.publisher].filter(Boolean).join(" · "))}</div>
             <div class="pills"><span class="pill2 paper">📖 ${d.physical_count} en papier</span>
               ${k ? `<span class="pill2 digital">💾 ${d.komga_count} sur Komga</span><span class="pill2 done">✓ lu ${readN}/${d.komga_count}</span>` : ""}
+              ${d.volumes_total ? `<span class="pill2">📚 ${d.volumes_total} tomes${d.status ? ` · ${esc(d.status)}` : ""}</span>` : ""}
               ${d.value ? `<span class="pill2">💶 ${eur(d.value)}</span>` : ""}</div></div></div></div>
       <div class="btns" style="margin-bottom:16px">
         ${k ? `<button class="btn sky" id="s-read">▶ ${next ? `${next.komga.page > 0 ? "Reprendre" : "Lire"} le tome ${esc(next.number)}` : "Relire le tome 1"}</button>` : ""}
         ${k ? `<button class="btn" id="s-panels">▦ Lire vignette par vignette</button>` : ""}
         ${k?.url ? `<a class="btn" href="${esc(k.url)}" target="_blank" rel="noopener">Ouvrir dans Komga ↗</a>` : ""}
-        <button class="btn ${k ? "" : "primary"}" id="s-add">➕ Ajouter un tome papier</button></div>
+        <button class="btn ${k ? "" : "primary"}" id="s-add">➕ Ajouter un tome papier</button>
+        ${nMiss ? `<button class="btn" id="s-wish">✨ Manquants en envies (${nMiss})</button>` : ""}
+        ${d.physical_count ? `<button class="btn" id="s-cov">🖼 Jaquettes des tomes</button>` : ""}</div>
       ${d.summary ? `<div class="panel"><div class="resume clamp" onclick="this.classList.toggle('clamp')">${esc(d.summary)}</div></div>` : ""}
       <div class="chips" id="sfil">${[["all", `Tous (${d.tomes.length + miss.length})`], ["paper", `📖 Papier (${d.physical_count})`], k ? ["digital", "💾 Seulement Komga"] : null, ["missing", `Manquants en papier (${nMiss})`]].filter(Boolean)
         .map(([val, l]) => `<span class="chip ${sf.v === val ? "on" : ""}" data-v="${val}">${l}</span>`).join("")}</div>
       <div class="tomes" id="tomes">${tomes.map((t, i) => {
-        const p = t.physical[0], img = p?.cover || t.komga?.thumb || "";
+        const p = t.physical[0];
         const cls = t.ghost || (!t.physical.length && !t.komga) ? "missing" : !t.physical.length ? "only-digital" : "";
-        const showImg = img && cls !== "missing";
+        // tome qui manque : sa jaquette est cherchée sur internet (grisée)
+        const ghostImg = cls === "missing" && t.number !== "?" ? `/api/cover/img?${new URLSearchParams({ series: d.title, vol: t.number, publisher: d.publisher || "", category })}` : "";
+        const img = p?.cover || t.komga?.thumb || ghostImg;
+        const showImg = !!img;
         return `<div class="tome ${cls}" data-i="${d.tomes.indexOf(t)}" data-n="${esc(t.number)}" style="animation-delay:${Math.min(i, 30) * 14}ms">
-          <div class="tc">${showImg ? `<img src="${esc(img)}" loading="lazy"><span class="num">${esc(t.number)}</span>` : `<span class="n">${esc(t.number)}</span>`}
+          <div class="tc">${showImg ? `<span class="n">${esc(t.number)}</span><img src="${esc(img)}" loading="lazy" onerror="this.remove()"><span class="num">${esc(t.number)}</span>` : `<span class="n">${esc(t.number)}</span>`}
             ${t.komga?.progress && !t.komga.completed ? `<div class="pg"><i style="width:${t.komga.progress}%"></i></div>` : ""}</div>
           <div class="marks">${t.physical.length ? `<span class="tag paper">📖 ${esc(condShort(p.condition) || "papier")}${t.physical.reduce((n, x) => n + (x.quantity || 1), 0) > 1 ? ` ×${t.physical.reduce((n, x) => n + (x.quantity || 1), 0)}` : ""}</span>` : ""}
             ${t.komga ? `<span class="tag ${t.komga.completed ? "done" : "digital"}">${t.komga.completed ? "✓ lu" : "💾"}</span>` : ""}${!t.physical.length && !t.komga ? `<span class="tag faint">manquant</span>` : ""}</div></div>`;
@@ -126,6 +132,21 @@ export async function viewSerie(source, a, b) {
       api("/api/reading-prefs").then((P) => api("/api/reading-prefs", { method: "PUT", body: { scope: "series", key: k.id, prefs: { ...((P.series || {})[k.id] || {}), panels: true } } })).finally(go);
     };
     $("#s-add").onclick = () => addTome(d, d.missing_physical[0] || "");
+    const sw = $("#s-wish"); if (sw) sw.onclick = async () => {
+      const vols = [...new Set(d.tomes.filter((t) => !t.physical.length && t.number !== "?").map((t) => t.number).concat(miss))];
+      if (!confirm(`Ajouter ${vols.length} tome${vols.length > 1 ? "s" : ""} manquant${vols.length > 1 ? "s" : ""} de « ${d.title} » à tes envies ?`)) return;
+      const r = await api("/api/series/wishlist", { method: "POST", body: { title: d.title, category, publisher: d.publisher || "", authors: d.authors || "", volumes: vols } });
+      toast(`${r.created} tome${r.created > 1 ? "s" : ""} ajouté${r.created > 1 ? "s" : ""} aux envies`);
+    };
+    const sc = $("#s-cov"); if (sc) sc.onclick = async () => {
+      sc.disabled = true; sc.textContent = "🖼 Recherche…";
+      await api("/api/covers/run", { method: "POST", body: { category, key: source === "papier" ? decodeURIComponent(b || "") : "", force: false } });
+      const t = setInterval(async () => {
+        const st = await api("/api/covers/status");
+        sc.textContent = `🖼 ${st.done}/${st.total}`;
+        if (!st.running) { clearInterval(t); toast(`${st.fixed} jaquette${st.fixed > 1 ? "s" : ""} trouvée${st.fixed > 1 ? "s" : ""}`); window.dispatchEvent(new HashChangeEvent("hashchange")); }
+      }, 1500);
+    };
     $("#tomes").onclick = (e) => { const el = e.target.closest(".tome"); if (!el) return; tomeSheet(d, d.tomes[+el.dataset.i] || { number: el.dataset.n, physical: [], komga: null }); };
   };
   draw();

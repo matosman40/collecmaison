@@ -63,10 +63,12 @@ export async function viewSettings() {
     <div class="panel"><h3>📱 Accès depuis le téléphone</h3><div id="pa"><div class="spinner"></div></div></div>
     <div class="panel"><div class="row" style="margin-bottom:10px"><h3 class="grow" style="margin:0">🩺 Tester les API</h3><button class="btn sm primary" id="diag">Tester toutes les API</button></div>
       <p class="muted" style="font-size:13px;margin:0" id="diag-out">Vérifie, depuis ton serveur, que chaque base (livres, musique, objets, cartes, recherche web) répond bien.</p></div>
+    <div class="panel"><div class="row" style="margin-bottom:6px"><h3 class="grow" style="margin:0">🖼 Jaquettes</h3><button class="btn sm" id="cov-run">Chercher toutes les jaquettes</button></div>
+      <p class="muted" style="font-size:13px;margin:0" id="cov-out">Cherche sur internet une image pour chaque livre qui n'en a pas, et une image différente pour chaque tome d'une série (au lieu de la même partout).</p></div>
     <div class="panel" id="rd-panel"><h3>📖 Mode de lecture par défaut (Komga)</h3><div id="rd"><div class="loading">…</div></div></div>
     <form id="sf">${groups.map((g) => `<div class="panel"><div class="row" style="margin-bottom:10px"><h3 class="grow" style="margin:0">${esc(g)}${g === "Komga" ? ` · <span class="${ks.ok ? "ok" : "ko"}" style="text-transform:none;letter-spacing:0">${ks.ok ? `✓ relié (${(ks.libraries || []).length} bibliothèque${(ks.libraries || []).length > 1 ? "s" : ""})` : ks.configured ? "✗ ne répond pas" : "non configuré"}</span>` : ""}${g === "Plex" ? ` · <span class="${ps.ok ? "ok" : "ko"}" style="text-transform:none;letter-spacing:0">${ps.ok ? `✓ ${esc(ps.name || "relié")} (${(ps.sections || []).length} bibliothèque${(ps.sections || []).length > 1 ? "s" : ""} vidéo)` : ps.configured ? `✗ ${esc(ps.error || "ne répond pas")}` : "non configuré"}</span>` : ""}</h3>
         ${["Komga", "Plex", "Prix", "Métadonnées"].includes(g) ? `<button type="button" class="btn sm g-test">Tester</button>` : ""}</div>
-      <div class="form">${settings.filter((s) => s.group === g).map((s) => `<div class="field ${s.help && s.help.length > 60 ? "full" : ""}"><label>${esc(s.label)}${s.set ? ' <span class="ok">✓</span>' : ""}</label>
+      <div class="form">${settings.filter((s) => s.group === g).map((s) => s.key === "PLEX_SECTIONS" ? plexSectionsHTML(s, ps) : `<div class="field ${s.help && s.help.length > 60 ? "full" : ""}"><label>${esc(s.label)}${s.set ? ' <span class="ok">✓</span>' : ""}</label>
         <input class="input" name="${s.key}" ${s.secret ? 'type="password" autocomplete="new-password"' : ""} value="${esc(s.value)}" placeholder="${s.from_env ? "défini dans docker-compose" : ""}">
         ${s.help ? `<div class="help">${esc(s.help)}</div>` : ""}</div>`).join("")}</div></div>`).join("")}
       <div class="btns" style="position:sticky;bottom:calc(var(--nav-h) + var(--safe-b) + 8px)"><button class="btn primary">Enregistrer</button></div></form>
@@ -91,6 +93,21 @@ export async function viewSettings() {
     try { await api("/api/settings", { method: "PUT", body: { values } }); } catch (e) {}
     runDiag(b);
   }));
+  $("#cov-run").onclick = async (e) => {
+    e.target.disabled = true;
+    const st0 = await api("/api/covers/run", { method: "POST", body: {} });
+    const out = $("#cov-out");
+    const t = setInterval(async () => {
+      const st = await api("/api/covers/status");
+      out.innerHTML = `<b>${st.done}/${st.total}</b> livres vérifiés · <b class="ok">${st.fixed}</b> jaquette${st.fixed > 1 ? "s" : ""} trouvée${st.fixed > 1 ? "s" : ""}${st.running ? " · en cours…" : " · terminé ✓"}`;
+      if (!st.running) { clearInterval(t); e.target.disabled = false; window.dispatchEvent(new Event("cm:changed")); }
+    }, 1500);
+    if (!st0.total) { out.textContent = "Tous tes livres ont déjà leur propre jaquette ✓"; }
+  };
+  $$(".plx-sec input[type=checkbox]").forEach((cb) => (cb.onchange = () => {
+    const all = $$(".plx-sec input[type=checkbox]"), on = all.filter((x) => x.checked);
+    $("#plex-sections").value = on.length === all.length ? "" : on.map((x) => x.value).join(",");
+  }));
   drawReadingDefaults();
   phoneAccessHTML().then((h) => { const el = $("#pa"); if (el) { el.innerHTML = h; bindCopy(el); } });
   $("#sf").onsubmit = async (e) => {
@@ -103,6 +120,16 @@ export async function viewSettings() {
       viewSettings();
     } catch (err) { toast(err.message); }
   };
+}
+
+function plexSectionsHTML(s, ps) {
+  const chosen = new Set((s.value || "").split(",").map((x) => x.trim()).filter(Boolean));
+  const secs = ps.sections || [];
+  return `<div class="field full"><label>${esc(s.label)}</label><input type="hidden" name="PLEX_SECTIONS" id="plex-sections" value="${esc(s.value || "")}">
+    ${secs.length ? `<div class="plx-sec" style="display:flex;flex-wrap:wrap;gap:8px">${secs.map((x) => `<label class="chip ${!chosen.size || chosen.has(String(x.key)) ? "on" : ""}" style="display:inline-flex;gap:6px;align-items:center">
+      <input type="checkbox" value="${esc(x.key)}" ${!chosen.size || chosen.has(String(x.key)) ? "checked" : ""} style="accent-color:var(--gold)" onchange="this.parentNode.classList.toggle('on', this.checked)">${x.type === "show" ? "📺" : "🎬"} ${esc(x.title)}</label>`).join("")}</div>`
+      : `<div class="muted" style="font-size:13px">Renseigne d'abord l'adresse et le jeton Plex, enregistre : la liste de tes bibliothèques apparaîtra ici.</div>`}
+    <div class="help">${esc(s.help)}</div></div>`;
 }
 
 // ------------------------------------------------------------ historique de tout ce qui a été scanné / vérifié

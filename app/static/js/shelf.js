@@ -117,7 +117,8 @@ async function addAll(e) {
     const m = b.match || { title: b.raw, category: "livre" };
     e.target.textContent = `Ajout ${n + 1}/${list.length}…`;
     try {
-      await api("/api/items", { method: "POST", body: { ...m, title: m.title || b.raw, volume: (m.category || "livre") === "film" ? "" : b.volume || m.volume || "", category: m.category || "livre", platform: m.platform || "",
+      const vol = b.volume || m.volume || "";
+      await api("/api/items", { method: "POST", body: { ...m, cover_url: vol && (m.category || "livre") !== "film" ? "" : m.cover_url || "", title: m.title || b.raw, volume: (m.category || "livre") === "film" ? "" : b.volume || m.volume || "", category: m.category || "livre", platform: m.platform || "",
         condition: "bon", status: "owned", source: m.source || "etagere", extra: { ...(m.extra || {}), series: b.series || (m.extra || {}).series || "" } } });
       n++;
     } catch (err) {}

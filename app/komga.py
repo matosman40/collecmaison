@@ -131,7 +131,7 @@ def fmt_series(s: dict) -> dict:
         "id": s["id"], "library_id": s.get("libraryId"), "title": md.get("title") or s.get("name", ""),
         "books": s.get("booksCount", 0), "read": s.get("booksReadCount", 0), "in_progress": s.get("booksInProgressCount", 0),
         "unread": s.get("booksUnreadCount", 0), "status": md.get("status", ""), "publisher": md.get("publisher", ""),
-        "path": s.get("url", ""),
+        "path": s.get("url", ""), "total_books": md.get("totalBookCount") or 0,
         "summary": md.get("summary") or bmd.get("summary", ""), "authors": ", ".join(dict.fromkeys(a for a in authors if a)),
         "year": (bmd.get("releaseDate") or "")[:4], "thumb": f"/api/komga/thumb/series/{s['id']}", "url": series_url(s["id"]),
     }

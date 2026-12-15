@@ -32,10 +32,16 @@ export async function viewReader(bookId) {
   const auto = /RIGHT_TO_LEFT/.test(b.reading_direction || "") ? "rtl" : /WEBTOON/.test(b.reading_direction || "") || tall ? "webtoon"
     : /VERTICAL/.test(b.reading_direction || "") ? "vertical" : /LEFT_TO_RIGHT/.test(b.reading_direction || "") ? "ltr" : "rtl";
   const all = load();
-  const P = { mode: auto, double: false, panels: false, overview: true, fit: "screen", ...(all.default || {}), ...(all[b.series_id] || {}) };
-  if (!all[b.series_id]?.mode) P.mode = auto;
-  const persist = () => { all[b.series_id] = { mode: P.mode, double: P.double, panels: P.panels };
-    if (P.mode === auto) delete all[b.series_id].mode; all.default = { fit: P.fit, overview: P.overview }; saveAll(all); };
+  const R0 = b.reading || {};
+  const P = { mode: R0.mode || auto, double: !!R0.double, panels: !!R0.panels, overview: true, fit: "screen", ...(all.default || {}) };
+  let scope = R0.scope && R0.scope !== "auto" ? R0.scope : "series";
+  const folder = (b.series_path || "").replace(/\\/g, "/").replace(/\/[^/]+\/?$/, "");
+  const scopeKey = (sc) => (sc === "series" ? b.series_id : sc === "path" ? (R0.scope === "path" && R0.prefix ? R0.prefix : folder) : b.library_id);
+  const persistDevice = () => { all.default = { fit: P.fit, overview: P.overview }; saveAll(all); };
+  const persist = () => {
+    persistDevice();
+    api("/api/reading-prefs", { method: "PUT", body: { scope, key: scopeKey(scope), prefs: { mode: P.mode, panels: P.panels, double: P.double } } }).catch(() => {});
+  };
 
   let page = b.completed || !b.page ? 1 : Math.min(b.page, total);
   let panelIdx = -1;               // -1 = vue d'ensemble de la page
@@ -47,6 +53,8 @@ export async function viewReader(bookId) {
     <div class="stage" id="stage"></div><div class="scroll hidden" id="scroll"></div>
     <div class="pv hidden" id="pv"><img id="pvimg" alt=""><div class="pmask" id="pmask"></div></div>
     <div class="zone l" data-z="l"></div><div class="zone c" data-z="c"></div><div class="zone r" data-z="r"></div>
+    <button class="narrow l" id="ar-l" aria-label="Précédent"></button><button class="narrow r" id="ar-r" aria-label="Suivant"></button>
+    <div class="dirhint" id="dirhint">➜</div>
     <div class="ui top"><button class="ibtn" id="r-back">${ic("back", 'style="width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2"')}</button>
       <div class="ttl"><b>${esc(b.series_title || b.title)}</b><span>Tome ${esc(b.number || "?")}</span></div>
       <button class="ibtn" id="r-full" title="Plein écran">⛶</button><button class="ibtn" id="r-panels" title="Vignette par vignette" style="width:auto;padding:0 12px;font-weight:650;font-size:13.5px">▦ Vignettes</button><button class="ibtn" id="r-set" title="Mode de lecture">Aa</button></div>
@@ -59,12 +67,38 @@ export async function viewReader(bookId) {
   const preload = (n) => { for (let i = 1; i <= 3; i++) if (n + i <= total) new Image().src = url(n + i); };
   const setUi = (on) => { uiOn = on; R.classList.toggle("ui-off", !on); clearTimeout(uiT); if (on) uiT = setTimeout(() => setUi(false), 3500); };
   const modeText = () => `${MODES.find((m) => m.id === P.mode).label}${P.panels && P.mode !== "webtoon" ? " · vignettes" : ""}${isDouble() ? " · double page" : ""}`;
+  // flèches : la flèche dorée est toujours « suivant », placée du côté du sens de lecture
+  const arrows = () => {
+    const L_ = $("#ar-l", R), R_ = $("#ar-r", R), web = P.mode === "webtoon", vert = P.mode === "vertical";
+    L_.classList.toggle("hidden", web); R_.classList.toggle("hidden", web);
+    const nextLeft = rtl();
+    L_.className = `narrow l ${nextLeft ? "next" : ""} ${vert ? "vert" : ""}`; R_.className = `narrow r ${nextLeft ? "" : "next"} ${vert ? "vert" : ""}`;
+    L_.innerHTML = vert ? "▲" : "‹"; R_.innerHTML = vert ? "▼" : "›";
+    L_.title = vert ? "Précédent" : nextLeft ? "Suivant" : "Précédent"; R_.title = vert ? "Suivant" : nextLeft ? "Précédent" : "Suivant";
+    if (web) { L_.classList.add("hidden"); R_.classList.add("hidden"); }
+  };
+  let hintT;
+  const showHint = (fromRect, toRect) => {
+    const h = $("#dirhint", R); if (!h) return;
+    let ang;
+    if (toRect) {
+      const dx = (toRect.x + toRect.w / 2) - (fromRect.x + fromRect.w / 2), dy = (toRect.y + toRect.h / 2) - (fromRect.y + fromRect.h / 2);
+      ang = Math.atan2(dy, dx);
+    } else ang = P.mode === "vertical" ? Math.PI / 2 : rtl() ? Math.PI : 0;   // fin de page : vers la page suivante
+    const W = innerWidth, H = innerHeight, rad = Math.min(W, H) * 0.42;
+    h.style.left = `${W / 2 + Math.cos(ang) * rad}px`; h.style.top = `${H / 2 + Math.sin(ang) * Math.min(rad, H * 0.4)}px`;
+    h.style.transform = `translate(-50%, -50%) rotate(${ang}rad)`;
+    h.textContent = toRect ? "➜" : "⇢";
+    h.classList.remove("show"); void h.offsetWidth; h.classList.add("show");
+    clearTimeout(hintT); hintT = setTimeout(() => h.classList.remove("show"), 1300);
+  };
   const label = () => {
     const sp = isDouble() && spreadOf(page).length > 1 ? `${spreadOf(page).join("-")}` : `${page}`;
     $("#r-pg", R).textContent = `${sp} / ${total}${P.panels && panels.length && panelIdx >= 0 ? ` · case ${panelIdx + 1}/${panels.length}` : ""}`;
     $("#r-range", R).value = page; $("#r-mode-l", R).textContent = modeText();
     $("#r-panels", R).classList.toggle("on", P.panels);
     $("#r-panels", R).classList.toggle("hidden", P.mode === "webtoon");
+    arrows();
   };
 
   // ---------- double page : la 1re page (couverture) seule, puis 2-3, 4-5…
@@ -130,6 +164,7 @@ export async function viewReader(bookId) {
       else panelIdx = P.overview ? -1 : 0;
       fitTo(panelIdx >= 0 ? panels[panelIdx] : whole(), false);
       pvimg.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 250 });
+      if (panelIdx >= 0) setTimeout(() => showHint(panels[panelIdx], panels[panelIdx + 1]), 300);
       label(); save(page); preload(page);
     };
     if (pvimg.getAttribute("src") === src && pvimg.complete) ready();
@@ -139,6 +174,7 @@ export async function viewReader(bookId) {
     const ni = panelIdx + d;
     if (panels.length && ni >= (P.overview ? -1 : 0) && ni < panels.length) {
       panelIdx = ni; fitTo(panelIdx >= 0 ? panels[panelIdx] : whole()); label();
+      if (panelIdx >= 0) showHint(panels[panelIdx], panels[panelIdx + 1]);
       return;
     }
     // page suivante / précédente
@@ -173,6 +209,8 @@ export async function viewReader(bookId) {
     step((z === "r") !== rtl() ? 1 : -1);
   };
   $$(".zone", R).forEach((z) => (z.onclick = () => zoneAct(z.dataset.z)));
+  $("#ar-l", R).onclick = (e) => { e.stopPropagation(); P.mode === "vertical" ? step(-1) : zoneAct("l"); };
+  $("#ar-r", R).onclick = (e) => { e.stopPropagation(); P.mode === "vertical" ? step(1) : zoneAct("r"); };
   let sx = null, sy = null;
   const down = (e) => { sx = e.clientX; sy = e.clientY; };
   const up = (e) => {
@@ -222,10 +260,15 @@ export async function viewReader(bookId) {
       <div class="switch-line" data-o="double"><span class="switch ${P.double ? "on" : ""}"></span><span>Double page (téléphone à l'horizontale ou ordinateur)</span></div>
       <div class="h3" style="margin-top:14px">Ajustement</div>
       <div class="seg full" id="fit">${FITS.map((f) => `<button data-f="${f.id}" class="${P.fit === f.id ? "on" : ""}">${f.label}</button>`).join("")}</div>
-      <p class="muted" style="font-size:12.5px;margin-top:14px">Le mode est retenu pour cette série. Commandes : touche à droite / à gauche de l'écran ou glisse le doigt ; au centre pour afficher les menus.</p>`);
+      <div class="h3" style="margin-top:16px">Appliquer ce réglage à</div>
+      <div class="seg full" id="scope">${[["series", "Cette série"], folder ? ["path", `Dossier « ${esc((R0.scope === "path" && R0.prefix ? R0.prefix : folder).split("/").pop())} »`] : null, b.library_id ? ["library", `Bibliothèque${b.library_name ? ` « ${esc(b.library_name)} »` : ""}`] : null].filter(Boolean)
+        .map(([k, l]) => `<button data-s="${k}" class="${scope === k ? "on" : ""}" style="font-size:12.5px;white-space:normal">${l}</button>`).join("")}</div>
+      <p class="muted" style="font-size:12px;margin:8px 2px 0">Réglage actuel : ${esc(R0.scope_label || "automatique")}. Une série réglée à part garde son propre mode.</p>
+      <p class="muted" style="font-size:12.5px;margin-top:14px">Le mode est enregistré sur le serveur (identique sur tous tes appareils). Commandes : touche à droite / à gauche de l'écran ou glisse le doigt ; au centre pour afficher les menus.</p>`);
+    $("#scope", sh).onclick = (e) => { const bt = e.target.closest("button"); if (!bt) return; scope = bt.dataset.s; $$("#scope button", sh).forEach((x) => x.classList.toggle("on", x === bt)); persist(); toast("Réglage appliqué à " + bt.textContent); };
     $("#m-list", sh).onclick = (e) => { const li = e.target.closest(".mode-li"); if (!li) return; P.mode = li.dataset.m; persist(); closeSheet(); render(); };
-    $$(".switch-line", sh).forEach((l) => (l.onclick = () => { const k = l.dataset.o; P[k] = !P[k]; $(".switch", l).classList.toggle("on", P[k]); persist(); render(); }));
-    $("#fit", sh).onclick = (e) => { const bt = e.target.closest("button"); if (!bt) return; P.fit = bt.dataset.f; $$("#fit button", sh).forEach((x) => x.classList.toggle("on", x === bt)); persist(); render(); };
+    $$(".switch-line", sh).forEach((l) => (l.onclick = () => { const k = l.dataset.o; P[k] = !P[k]; $(".switch", l).classList.toggle("on", P[k]); k === "overview" ? persistDevice() : persist(); render(); }));
+    $("#fit", sh).onclick = (e) => { const bt = e.target.closest("button"); if (!bt) return; P.fit = bt.dataset.f; $$("#fit button", sh).forEach((x) => x.classList.toggle("on", x === bt)); persistDevice(); render(); };
   };
   setUi(true);
   render();

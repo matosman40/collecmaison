@@ -21,7 +21,7 @@ from . import cards, catalog, config, db, enrich, komga, providers, tunnel
 from .config import get as cfg
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
-VERSION = "2.7.0"
+VERSION = "2.8.0"
 BUILD = os.environ.get("BUILD_SHA", "")[:7]
 
 app = FastAPI(title="CollecMaison", version=VERSION)
@@ -1002,9 +1002,106 @@ async def komga_book(book_id: str):
         s = await komga.get(f"/api/v1/series/{b['seriesId']}", ttl=60)
         out["series_title"] = (s.get("metadata") or {}).get("title") or s.get("name")
         out["reading_direction"] = (s.get("metadata") or {}).get("readingDirection", "")
+        out["library_id"] = s.get("libraryId", "")
+        out["series_path"] = s.get("url", "")
+        st = await komga.status()
+        out["library_name"] = next((l["name"] for l in st.get("libraries", []) if l["id"] == out["library_id"]), "")
     except Exception:
         pass
+    out["reading"] = resolve_reading(out)
     return out
+
+
+# ---------------------------------------------------------------- mode de lecture par défaut : série > dossier > bibliothèque
+def _prefs():
+    try:
+        return json.loads(db.get_setting("reading_prefs") or "{}")
+    except Exception:
+        return {}
+
+
+def _norm_path(p: str) -> str:
+    return (p or "").replace("\\", "/").rstrip("/")
+
+
+def resolve_reading(b: dict) -> dict:
+    """Réglage à appliquer : automatique < bibliothèque < dossier < série (chaque niveau ne remplace que ce qu'il définit)."""
+    P = _prefs()
+    sid, lib, path = b.get("series_id"), b.get("library_id"), _norm_path(b.get("series_path"))
+    rd = b.get("reading_direction") or ""
+    hint = f"{b.get('library_name', '')} {path}".lower()
+    mode = ("rtl" if "RIGHT_TO_LEFT" in rd else "webtoon" if "WEBTOON" in rd else "vertical" if "VERTICAL" in rd else "ltr" if "LEFT_TO_RIGHT" in rd
+            else "webtoon" if any(k in hint for k in ("webtoon", "manhwa", "scan vertical")) else "ltr" if any(k in hint for k in ("/bd", " bd", "comic", "franco", "européen"))
+            else "rtl" if any(k in hint for k in ("manga", "scan", "japon")) else "")
+    out = {"scope": "auto", "scope_label": "automatique"}
+    if mode:
+        out["mode"] = mode
+    clean = lambda d: {k: v for k, v in (d or {}).items() if k in ("mode", "panels", "double") and v is not None}
+    if lib and lib in P.get("libraries", {}):
+        out.update(clean(P["libraries"][lib]), scope="library", scope_label=f"la bibliothèque « {b.get('library_name') or lib} »")
+    rules = [r for r in P.get("paths", []) if (pre := _norm_path(r.get("prefix"))) and (path == pre or path.startswith(pre + "/"))]
+    for r in sorted(rules, key=lambda r: len(_norm_path(r["prefix"]))):  # du dossier le plus large au plus précis
+        out.update(clean(r), scope="path", scope_label=f"le dossier « {r['prefix'].split('/')[-1]} »", prefix=r["prefix"])
+    if sid and sid in P.get("series", {}):
+        out.update(clean(P["series"][sid]), scope="series", scope_label="cette série")
+    return out
+
+
+@app.get("/api/reading-prefs")
+async def reading_prefs():
+    return _prefs()
+
+
+@app.put("/api/reading-prefs")
+async def put_reading_prefs(request: Request):
+    """body : {scope: series|path|library, key: id ou chemin, label?, prefs: {mode, panels, double}} ; prefs null = supprimer"""
+    body = await request.json()
+    P = _prefs()
+    scope, key, prefs = body.get("scope"), body.get("key"), body.get("prefs")
+    if scope == "series":
+        P.setdefault("series", {})
+        if prefs is None:
+            P["series"].pop(key, None)
+        else:
+            P["series"][key] = prefs
+    elif scope == "library":
+        P.setdefault("libraries", {})
+        if prefs is None:
+            P["libraries"].pop(key, None)
+        else:
+            P["libraries"][key] = prefs
+    elif scope == "path":
+        rules = [r for r in P.get("paths", []) if _norm_path(r["prefix"]) != _norm_path(key)]
+        if prefs is not None:
+            rules.append({"prefix": _norm_path(key), **prefs})
+        P["paths"] = sorted(rules, key=lambda r: r["prefix"])
+    else:
+        raise HTTPException(400)
+    db.set_setting("reading_prefs", json.dumps(P, ensure_ascii=False))
+    return P
+
+
+@app.get("/api/komga/folders")
+async def komga_folders():
+    """Dossiers et sous-dossiers des séries Komga (pour régler un mode de lecture par dossier)."""
+    st = await komga.status()
+    if not st.get("ok"):
+        return {"folders": [], "libraries": []}
+    idx = await komga.index()
+    libs = {l["id"]: l["name"] for l in st.get("libraries", [])}
+    count = {}
+    lib_of = {}
+    for s in idx:
+        p = _norm_path(s.get("path"))
+        parts = p.split("/")
+        for i in range(2, len(parts)):  # tous les dossiers parents de la série
+            d = "/".join(parts[:i])
+            count[d] = count.get(d, 0) + 1
+            lib_of.setdefault(d, libs.get(s.get("library_id"), ""))
+    # on garde les dossiers qui regroupent plusieurs séries, ou qui sont juste au-dessus d'une série
+    folders = [{"path": d, "series": n, "library": lib_of[d], "name": d.split("/")[-1]} for d, n in count.items() if n >= 1]
+    folders.sort(key=lambda f: f["path"])
+    return {"folders": folders[:400], "libraries": st.get("libraries", [])}
 
 
 @app.get("/api/komga/books/{book_id}/pages/{n}")

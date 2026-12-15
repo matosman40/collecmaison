@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import httpx  # noqa: E402
 
-KOMGA_SERIES = {"id": "S1", "libraryId": "L1", "name": "One Piece", "booksCount": 3, "booksReadCount": 1, "booksInProgressCount": 1,
+KOMGA_SERIES = {"id": "S1", "libraryId": "L1", "url": "/data/mangas/Shonen/One Piece", "name": "One Piece", "booksCount": 3, "booksReadCount": 1, "booksInProgressCount": 1,
                 "metadata": {"title": "One Piece", "summary": "Pirates", "publisher": "Glénat", "readingDirection": "RIGHT_TO_LEFT"},
                 "booksMetadata": {"authors": [{"name": "Eiichiro Oda", "role": "writer"}]}}
 
@@ -163,6 +163,18 @@ ok(b["pages"] == 20 and b["next"]["id"] == "B3" and b["reading_direction"] == "R
 ok(c.get("/api/komga/books/B2/pages/3").content.startswith(b"\xff\xd8"), "page servie par CollecMaison")
 ok(c.post("/api/komga/books/B2/progress", json={"page": 12}).json()["ok"], "progression enregistrée dans Komga")
 ok(any(m == "PATCH" and "read-progress" in u for m, u in CALLS), "PATCH read-progress envoyé")
+
+# mode de lecture par défaut : bibliothèque < dossier < série
+ok(b["reading"]["mode"] == "rtl", "sens manga repris de Komga")
+c.put("/api/reading-prefs", json={"scope": "library", "key": "L1", "prefs": {"mode": "ltr", "panels": False}})
+ok(c.get("/api/komga/books/B2").json()["reading"]["mode"] == "ltr", "réglage de la bibliothèque appliqué")
+c.put("/api/reading-prefs", json={"scope": "path", "key": "/data/mangas/Shonen", "prefs": {"mode": "rtl", "panels": True}})
+r_ = c.get("/api/komga/books/B2").json()["reading"]
+ok(r_["mode"] == "rtl" and r_["panels"] and r_["scope"] == "path", "réglage du dossier prioritaire sur la bibliothèque")
+c.put("/api/reading-prefs", json={"scope": "series", "key": "S1", "prefs": {"panels": False}})
+r_ = c.get("/api/komga/books/B2").json()["reading"]
+ok(r_["mode"] == "rtl" and r_["panels"] is False and r_["scope"] == "series", "la série ne change que ce qu'elle définit")
+ok(any(f["path"] == "/data/mangas/Shonen" for f in c.get("/api/komga/folders").json()["folders"]), "liste des dossiers Komga")
 
 # cartes
 cd = c.get("/api/cards/pokemon/base1-4", params={"condition": "EX"}).json()

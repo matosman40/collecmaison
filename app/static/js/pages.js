@@ -63,6 +63,7 @@ export async function viewSettings() {
     <div class="panel"><h3>📱 Accès depuis le téléphone</h3><div id="pa"><div class="spinner"></div></div></div>
     <div class="panel"><div class="row" style="margin-bottom:10px"><h3 class="grow" style="margin:0">🩺 Sources de données</h3><button class="btn sm" id="diag">Tester les sources</button></div>
       <p class="muted" style="font-size:13px;margin:0" id="diag-out">Vérifie, depuis ton serveur, que chaque base (livres, musique, objets, cartes, recherche web) répond bien.</p></div>
+    <div class="panel" id="rd-panel"><h3>📖 Mode de lecture par défaut (Komga)</h3><div id="rd"><div class="loading">…</div></div></div>
     <form id="sf">${groups.map((g) => `<div class="panel"><h3>${esc(g)}${g === "Komga" ? ` · <span class="${ks.ok ? "ok" : "ko"}" style="text-transform:none;letter-spacing:0">${ks.ok ? `✓ relié (${(ks.libraries || []).length} bibliothèque${(ks.libraries || []).length > 1 ? "s" : ""})` : ks.configured ? "✗ ne répond pas" : "non configuré"}</span>` : ""}</h3>
       <div class="form">${settings.filter((s) => s.group === g).map((s) => `<div class="field ${s.help && s.help.length > 60 ? "full" : ""}"><label>${esc(s.label)}${s.set ? ' <span class="ok">✓</span>' : ""}</label>
         <input class="input" name="${s.key}" ${s.secret ? 'type="password" autocomplete="new-password"' : ""} value="${esc(s.value)}" placeholder="${s.from_env ? "défini dans docker-compose" : ""}">
@@ -77,6 +78,7 @@ export async function viewSettings() {
     } catch (err) { toast(err.message); }
     e.target.disabled = false; e.target.textContent = "Relancer le test";
   };
+  drawReadingDefaults();
   phoneAccessHTML().then((h) => { const el = $("#pa"); if (el) { el.innerHTML = h; bindCopy(el); } });
   $("#sf").onsubmit = async (e) => {
     e.preventDefault();
@@ -144,4 +146,40 @@ export async function viewHistory() {
     } catch (err) { toast(err.message); }
   };
   load();
+}
+
+// ------------------------------------------------------------ lecture par défaut : par bibliothèque Komga et par dossier
+const RMODES = [["", "Automatique"], ["rtl", "Manga (droite → gauche)"], ["ltr", "Classique / BD (gauche → droite)"], ["vertical", "Vertical page par page"], ["webtoon", "Webtoon (défilement)"]];
+async function drawReadingDefaults() {
+  const box = $("#rd"); if (!box) return;
+  let F, P;
+  try { [F, P] = await Promise.all([api("/api/komga/folders"), api("/api/reading-prefs")]); } catch (e) { box.innerHTML = `<p class="muted">Komga n'est pas relié.</p>`; return; }
+  if (!F.libraries.length) { box.innerHTML = `<p class="muted" style="margin:0">Relie Komga (plus bas) pour régler le mode de lecture de chaque bibliothèque et dossier.</p>`; return; }
+  const sel = (v) => RMODES.map(([k, l]) => `<option value="${k}" ${(v || "") === k ? "selected" : ""}>${l}</option>`).join("");
+  const row = (scope, key, label, sub, pr = {}) => `<div class="svc" style="align-items:center;flex-wrap:wrap" data-scope="${scope}" data-key="${esc(key)}">
+      <span style="flex:1;min-width:160px"><b>${esc(label)}</b>${sub ? `<br><span class="muted" style="font-size:12px">${esc(sub)}</span>` : ""}</span>
+      <select class="input rd-mode" style="width:auto;padding:7px 30px 7px 10px">${sel(pr.mode)}</select>
+      <label class="switch-line" style="margin:0"><span class="switch rd-pan ${pr.panels ? "on" : ""}"></span><span style="font-size:13px">Vignettes</span></label>
+      ${scope === "path" ? `<button class="btn sm ghost rd-del" title="Retirer">✕</button>` : ""}</div>`;
+  const rules = P.paths || [];
+  box.innerHTML = `<p class="muted" style="font-size:13px;margin:0 0 6px">Ordre de priorité : une série réglée à part &gt; un dossier &gt; la bibliothèque &gt; automatique (sens indiqué dans Komga, nom du dossier).</p>
+    <div class="h3" style="margin-top:12px">Bibliothèques</div>${F.libraries.map((l) => row("library", l.id, l.name, "", (P.libraries || {})[l.id])).join("")}
+    <div class="h3" style="margin-top:16px">Dossiers et sous-dossiers</div>${rules.length ? rules.map((r) => row("path", r.prefix, r.prefix.split("/").pop(), r.prefix, r)).join("") : `<p class="muted" style="font-size:13px">Aucun réglage par dossier.</p>`}
+    <div class="row" style="margin-top:10px"><select class="input grow" id="rd-new" style="flex:1;min-width:0"><option value="">Choisir un dossier à régler…</option>${F.folders.filter((f) => !rules.some((r) => r.prefix === f.path)).map((f) => `<option value="${esc(f.path)}">${esc(f.path)} (${f.series} série${f.series > 1 ? "s" : ""})</option>`).join("")}</select><button class="btn sm" id="rd-add">Ajouter</button></div>
+    ${Object.keys(P.series || {}).length ? `<p class="muted" style="font-size:12.5px;margin-top:12px">${Object.keys(P.series).length} série(s) ont leur propre réglage (modifiable depuis la liseuse, bouton Aa).</p>` : ""}`;
+  const save = async (el) => {
+    const mode = $(".rd-mode", el).value, panels = $(".rd-pan", el).classList.contains("on");
+    await api("/api/reading-prefs", { method: "PUT", body: { scope: el.dataset.scope, key: el.dataset.key, prefs: mode || panels ? { mode: mode || undefined, panels } : null } });
+    toast("Mode de lecture enregistré");
+  };
+  $$("[data-scope]", box).forEach((el) => {
+    $(".rd-mode", el).onchange = () => save(el);
+    $(".switch-line", el).onclick = () => { $(".rd-pan", el).classList.toggle("on"); save(el); };
+    const d = $(".rd-del", el); if (d) d.onclick = async () => { await api("/api/reading-prefs", { method: "PUT", body: { scope: "path", key: el.dataset.key, prefs: null } }); drawReadingDefaults(); };
+  });
+  $("#rd-add", box).onclick = async () => {
+    const v = $("#rd-new", box).value; if (!v) return toast("Choisis un dossier");
+    await api("/api/reading-prefs", { method: "PUT", body: { scope: "path", key: v, prefs: { mode: "rtl", panels: false } } });
+    drawReadingDefaults();
+  };
 }

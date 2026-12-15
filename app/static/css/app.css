@@ -481,3 +481,4 @@ body.reading main { padding: 0; max-width: none; }
 .spine:not(.top-num) .sp-pub { display: none; }
 .spine:not(.top-num) .sp-num ~ .sp-title { bottom: 20%; }
 .spine-preview { display: flex; gap: 18px; align-items: flex-end; }
+@media (max-width: 520px) { #mode .lb { display: none; } #mode button { padding: 8px 12px; } .side-seg button { font-size: 12.5px; padding: 9px 6px; } }

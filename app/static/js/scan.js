@@ -12,7 +12,7 @@ const svg = (n) => ic(n, 'style="width:17px;height:17px;stroke:currentColor;fill
 export async function viewScan() {
   const v = view();
   v.innerHTML = `
-    <div class="page-head"><div><h1>Scanner</h1><div class="sub">Vérifie un prix en brocante ou range un objet dans ta bibliothèque.</div></div></div>
+    <div class="page-head"><div><h1>Scanner</h1><div class="sub">Vérifie un prix en brocante ou range un objet dans ta bibliothèque.</div></div><a class="btn sm" href="#/historique">🕘 Historique</a></div>
     <div class="seg full" id="tabs" style="margin-bottom:16px">
       <button data-t="code" class="${st.tab === "code" ? "on" : ""}">${svg("scan")} Code-barres</button>
       <button data-t="text" class="${st.tab === "text" ? "on" : ""}">${svg("type")} Titre</button>
@@ -49,7 +49,7 @@ function drawCode() {
       <p class="muted" id="cam-tip" style="font-size:12.5px;margin:0 2px 12px">Astuce : tiens le code à <b>20-30 cm</b> (trop près, l'image est floue), bien éclairé, dans le cadre. Image floue ? Touche 🔄 pour changer d'objectif. Sinon 📸 : une photo nette se lit presque toujours.</p>
       <form class="row" id="manual" style="margin-bottom:6px"><input class="input grow" id="mcode" placeholder="Ou tape le code / l'ISBN" inputmode="numeric" autocomplete="off" style="flex:1;min-width:0"><button class="btn primary">OK</button></form>
     </div><div><div id="result"></div>
-      <div class="panel" id="recent-p"><div class="row" style="margin-bottom:10px"><div class="h3 grow" style="margin:0">Derniers scans</div><button class="btn sm ghost" id="clr">Effacer</button></div><div class="list" id="recent"></div></div>
+      <div class="panel" id="recent-p"><div class="row" style="margin-bottom:10px"><div class="h3 grow" style="margin:0">Derniers scans</div><a class="btn sm" href="#/historique">Tout l'historique →</a></div><div class="list" id="recent"></div></div>
     </div></div>`;
   bindMode(box);
   $("#cam-go").onclick = () => startCamera();
@@ -62,7 +62,6 @@ function drawCode() {
   };
   $("#snap").onchange = onSnap; $("#snap2").onchange = onSnap;
   $("#manual").onsubmit = (e) => { e.preventDefault(); const c = $("#mcode").value.replace(/[\s-]/g, ""); if (c) onCode(c); $("#mcode").blur(); };
-  $("#clr").onclick = async () => { await api("/api/scans", { method: "DELETE" }); loadRecent(); };
   loadRecent();
 }
 
@@ -70,10 +69,14 @@ async function loadRecent() {
   const el = $("#recent"); if (!el) return;
   try {
     const rows = await api("/api/scans?limit=15");
-    el.innerHTML = rows.length ? rows.map((r) => `<div class="li" data-code="${esc(r.query)}">${r.cover_url ? `<img src="${esc(r.cover_url)}" loading="lazy" onerror="this.style.visibility='hidden'">` : `<div class="ph">${cat(r.category).icon}</div>`}
+    el.innerHTML = rows.length ? rows.map((r) => `<div class="li" data-sid="${r.id}">${r.cover_url ? `<img src="${esc(r.cover_url)}" loading="lazy" onerror="this.style.visibility='hidden'">` : `<div class="ph">${cat(r.category).icon}</div>`}
       <div class="tx"><b>${esc(r.title || r.query)}</b><span>${new Date(r.created_at.replace(" ", "T") + "Z").toLocaleString("fr-FR", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}${r.asked_price ? ` · demandé ${eur(r.asked_price)}` : ""}</span></div>
       <span class="val ${r.market_value ? "" : "none"}">${r.market_value ? eur(r.market_value) : "—"}</span></div>`).join("") : `<div class="loading">Aucun scan pour l'instant.</div>`;
-    el.onclick = (e) => { const li = e.target.closest(".li"); if (li) onCode(li.dataset.code); };
+    el.onclick = async (e) => {
+      const li = e.target.closest(".li"); if (!li) return;
+      const box = $("#result"); box.innerHTML = `<div class="panel"><div class="spinner"></div></div>`;
+      try { renderResult(box, await api(`/api/scans/${li.dataset.sid}`)); } catch (err) { box.innerHTML = ""; toast(err.message); }
+    };
   } catch (e) {}
 }
 
@@ -137,8 +140,12 @@ async function onCode(code) {
   } catch (e) { box.innerHTML = `<div class="panel"><p class="muted">Erreur : ${esc(e.message)}</p></div>`; resume(); }
 }
 
+let askT;
+const patchScan = (id, body) => id && api(`/api/scans/${id}`, { method: "PATCH", body }).catch(() => {});
 export function renderResult(box, res, { onDone } = {}) {
   const it = res.item || {}, est = res.estimate;
+  const sid = res.scan_id;
+  const saved = (item) => { patchScan(sid, { added_item_id: item.id }); };
   const done = () => { box.innerHTML = ""; resume(); onDone && onDone(); if (innerWidth < 900) scrollTo({ top: 0, behavior: "smooth" }); };
   if (!res.found) {
     box.innerHTML = `<div class="panel result"><h3>Code ${esc(it.barcode)}</h3>${res.diag && Object.values(res.diag).filter((v) => v.startsWith("erreur")).length >= Object.values(res.diag).filter((v) => v !== "pas de clé").length - 1
@@ -153,11 +160,11 @@ export function renderResult(box, res, { onDone } = {}) {
     const upd = () => ($("#vd", box).innerHTML = verdictHTML(+$("#seen", box).value.replace(",", "."), +$("#ask", box).value.replace(",", ".")));
     $("#ask", box).oninput = upd; $("#seen", box).oninput = upd;
     $("#r-next", box).onclick = done;
-    $("#r-add", box).onclick = () => openItemSheet({ barcode: it.barcode, category: it.category || "autre" }, { onSaved: done });
+    $("#r-add", box).onclick = () => openItemSheet({ barcode: it.barcode, category: it.category || "autre" }, { onSaved: (i) => { saved(i); done(); } });
     return;
   }
   const c = it.category || "autre";
-  let cond = it.condition || (c === "carte" ? "NM" : st.cond || "bon"), asked = "", compl = it.completeness || "";
+  let cond = it.condition || (c === "carte" ? "NM" : st.cond || "bon"), asked = res.scan?.asked_price ? String(res.scan.asked_price) : "", compl = it.completeness || "";
   const hasCompl = ["jeu_video", "console", "jouet", "lego", "jeu_societe"].includes(c);
   const x = it.extra || {};
   const draw = () => {
@@ -184,15 +191,19 @@ export function renderResult(box, res, { onDone } = {}) {
       <div class="h3">Ventes réelles</div>${linksHTML(quickLinks(searchQueryFor(it), c, it.game))}
       ${it.barcode ? `<details style="margin-top:10px;color:var(--muted);font-size:13px"><summary style="cursor:pointer">Chercher par code-barres</summary><div style="margin-top:8px">${linksHTML(quickLinks(it.barcode, c))}</div></details>` : ""}
       <div class="btns" style="margin-top:16px"><button class="btn" id="r-next">📷 Suivant</button><button class="btn" id="r-wish">✨ Envie</button><button class="btn primary" id="r-add">➕ Ajouter</button></div></div>`;
-    const upd = () => { asked = $("#ask", box).value; const seen = $("#seen", box); $("#vd", box).innerHTML = verdictHTML(seen ? +seen.value.replace(",", ".") : value, +asked.replace(",", ".")); };
+    const upd = () => {
+      asked = $("#ask", box).value; const seen = $("#seen", box);
+      $("#vd", box).innerHTML = verdictHTML(seen ? +seen.value.replace(",", ".") : value, +asked.replace(",", "."));
+      clearTimeout(askT); askT = setTimeout(() => patchScan(sid, { asked_price: parseFloat(asked.replace(",", ".")) || null }), 800);
+    };
     $("#ask", box).oninput = upd; const sn = $("#seen", box); if (sn) sn.oninput = upd; upd();
     bindPicker($(".picker.cond", box), (val) => { cond = val; if (c !== "carte") st.cond = val; draw(); });
     bindPicker($(".picker.compl", box), (val) => { compl = compl === val ? "" : val; draw(); });
     $("#r-next", box).onclick = done;
     const pre = (status) => ({ ...it, condition: cond, completeness: compl, status, purchase_price: status === "owned" && parseFloat(asked) ? parseFloat(asked.replace(",", ".")) : null,
       market_value: m?.median ?? null, estimated_value: value ? round2(value) : null, value_source: m?.source || "", value_updated_at: m ? nowStamp() : "", auto_estimate: !m });
-    $("#r-add", box).onclick = () => openItemSheet(pre("owned"), { onSaved: done });
-    $("#r-wish", box).onclick = () => openItemSheet(pre("wishlist"), { title: "Ajouter à mes envies", onSaved: done });
+    $("#r-add", box).onclick = () => openItemSheet(pre("owned"), { onSaved: (i) => { saved(i); done(); } });
+    $("#r-wish", box).onclick = () => openItemSheet(pre("wishlist"), { title: "Ajouter à mes envies", onSaved: (i) => { saved(i); done(); } });
   };
   draw();
 }
@@ -221,8 +232,8 @@ function drawText() {
         <div class="row" style="margin-top:12px"><span class="muted grow" style="font-size:13px">Pas dans la liste ?</span><select class="input" id="rawcat" style="width:auto">${S.meta.categories.map((x) => `<option value="${x.id}" ${x.id === (tc || "autre") ? "selected" : ""}>${x.icon} ${esc(x.label)}</option>`).join("")}</select><button class="btn sm" id="raw">Estimer tel quel</button></div></div>`;
       const pickIt = async (it) => {
         res.innerHTML = `<div class="panel"><div class="spinner"></div><div class="loading">Estimation…</div></div>`;
-        const est = await api("/api/estimate", { method: "POST", body: it }).catch(() => null);
-        renderResult(res, { item: it, found: true, owned: [], estimate: est });
+        const est = await api("/api/estimate?log=1", { method: "POST", body: it }).catch(() => null);
+        renderResult(res, { item: it, found: true, owned: [], estimate: est, scan_id: est?.scan_id });
       };
       $(".list", res).onclick = (ev) => { const li = ev.target.closest(".li"); if (li) pickIt(results[+li.dataset.i]); };
       $("#raw", res).onclick = () => pickIt({ title: q, category: $("#rawcat", res).value });
@@ -267,7 +278,7 @@ function drawCards() {
 async function openCard(c) {
   const sh = sheet(`<div class="spinner"></div>`);
   let d;
-  try { d = await api(`/api/cards/${c.game}/${encodeURIComponent(c.id)}`); } catch (e) { sh.innerHTML = `<div class="grip"></div><p class="muted">Erreur : ${esc(e.message)}</p>`; return; }
+  try { d = await api(`/api/cards/${c.game}/${encodeURIComponent(c.id)}?log=1`); } catch (e) { sh.innerHTML = `<div class="grip"></div><p class="muted">Erreur : ${esc(e.message)}</p>`; return; }
   let finish = "", cond = "NM", asked = "";
   const draw = () => {
     const m = cardMarket(d.prices, finish), value = m ? m.median * coefFor("carte", cond) : null;
@@ -291,7 +302,7 @@ async function openCard(c) {
         language: d.language || "FR", finish, condition: cond, quantity: +$("#cqty", sh).value || 1, status, cover_url: d.image, year: d.year || "",
         market_value: m?.median ?? null, estimated_value: value ? round2(value) : null, value_source: m?.source || "", value_updated_at: m ? nowStamp() : "",
         purchase_price: status === "owned" && parseFloat(asked) ? parseFloat(asked.replace(",", ".")) : null, auto_estimate: false };
-      try { await api("/api/items", { method: "POST", body }); closeSheet(); toast(status === "wishlist" ? "Ajoutée à tes envies ✨" : "Carte rangée ✓"); window.dispatchEvent(new Event("cm:changed")); } catch (e) { toast(e.message); }
+      try { const sv = await api("/api/items", { method: "POST", body }); patchScan(d.scan_id, { added_item_id: sv.id, asked_price: parseFloat(asked) || null }); closeSheet(); toast(status === "wishlist" ? "Ajoutée à tes envies ✨" : "Carte rangée ✓"); window.dispatchEvent(new Event("cm:changed")); } catch (e) { toast(e.message); }
     };
     $("#ca", sh).onclick = () => save("owned"); $("#cw", sh).onclick = () => save("wishlist");
   };

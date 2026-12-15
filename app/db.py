@@ -102,6 +102,12 @@ def init():
     os.makedirs(COVERS_DIR, exist_ok=True)
     with connect() as c:
         c.executescript(SCHEMA)
+        # migrations douces
+        cols = {r[1] for r in c.execute("PRAGMA table_info(scans)")}
+        for col, typ in (("kind", "TEXT DEFAULT 'barcode'"), ("item_json", "TEXT DEFAULT ''"), ("estimate_json", "TEXT DEFAULT ''"),
+                         ("added_item_id", "INTEGER"), ("condition", "TEXT DEFAULT ''"), ("subtitle", "TEXT DEFAULT ''")):
+            if col not in cols:
+                c.execute(f"ALTER TABLE scans ADD COLUMN {col} {typ}")
 
 
 @contextmanager

@@ -9,21 +9,25 @@ const store = {
   set(k, v) { try { localStorage.setItem("cm." + k, JSON.stringify(v)); } catch (e) {} },
 };
 export const L = {
-  mode: store.get("mode", "shelves"), source: store.get("source", "papier"), q: "", category: "", status: "active", condition: "", location: "",
+  side: store.get("side", "lecture"), mode: store.get("mode", "shelves"), source: store.get("source", "papier"), q: "", category: "", status: "active", condition: "", location: "",
   sort: store.get("sort", "title"), showFilters: false, data: null, items: null, sel: new Set(),
   cols: store.get("cols", ["cover", "title", "category", "subtitle", "volume", "condition", "quantity", "location", "status", "purchase_price", "estimated_value", "gain"]),
   tsort: store.get("tsort", { key: "title", asc: true }),
 };
 
 const BOOKISH = ["manga", "bd", "livre", "livre_enfant", "livre_bebe", "magazine"];
+// les deux grands côtés de la bibliothèque
+export const READING = ["livre", "manga", "bd", "livre_enfant", "livre_bebe", "magazine"];
+const inSide = (c) => L.side === "tout" || (L.side === "lecture" ? READING.includes(c) : !READING.includes(c));
 const norm = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
 // ------------------------------------------------------------ vue principale
 export async function viewLibrary() {
   const v = view();
   v.innerHTML = `
-    <div class="page-head"><div><h1>Bibliothèque</h1><div class="sub" id="lib-sub">&nbsp;</div></div>
-      <div class="seg" id="src">${[["papier", "Papier"], ["mix", "Mixte"], ["komga", "Numérique"]].map(([k, l]) => `<button data-v="${k}" class="${L.source === k ? "on" : ""}">${l}</button>`).join("")}</div></div>
+    <div class="seg full side-seg" id="side" style="margin-bottom:16px">${[["lecture", "📚 Lecture"], ["objets", "🧸 Objets & collections"], ["tout", "Tout"]].map(([k, l]) => `<button data-v="${k}" class="${L.side === k ? "on" : ""}">${l}</button>`).join("")}</div>
+    <div class="page-head"><div><h1>${L.side === "objets" ? "Objets & collections" : L.side === "tout" ? "Toute ma collection" : "Livres, mangas & magazines"}</h1><div class="sub" id="lib-sub">&nbsp;</div></div>
+      <div class="seg ${L.side === "objets" ? "hidden" : ""}" id="src">${[["papier", "Papier"], ["mix", "Mixte"], ["komga", "Numérique"]].map(([k, l]) => `<button data-v="${k}" class="${L.source === k ? "on" : ""}">${l}</button>`).join("")}</div></div>
     <div class="toolbar">
       <div class="search">${ic("search")}<input class="input" id="lq" type="search" placeholder="Titre, auteur, série, code, rangement…" value="${esc(L.q)}"></div>
       <div class="seg icons ${L.source === "komga" ? "hidden" : ""}" id="mode">
@@ -42,6 +46,9 @@ export async function viewLibrary() {
     <div class="chips" id="cats"></div>
     <div id="lib-body"><div class="spinner"></div></div>`;
 
+  $("#side").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; L.side = b.dataset.v; store.set("side", L.side); L.category = "";
+    if (L.side === "objets" && L.source === "komga") L.source = "papier";
+    viewLibrary(); };
   $("#src").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; L.source = b.dataset.v; store.set("source", L.source); L.data = null; viewLibrary(); };
   $("#mode").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; L.mode = b.dataset.v; store.set("mode", L.mode); $$("#mode button").forEach((x) => x.classList.toggle("on", x === b)); draw(); };
   $("#tglf").onclick = () => { L.showFilters = !L.showFilters; $("#filters").classList.toggle("hidden"); $("#tglf").classList.toggle("on"); };
@@ -120,7 +127,7 @@ function itemsByGroupMap() {
 
 function draw() {
   if (!L.data) return;
-  const shelves = L.data.shelves || [];
+  const shelves = (L.data.shelves || []).filter((s) => inSide(s.id));
   const ibg = itemsByGroupMap();
   // compteurs par catégorie
   const counts = {};
@@ -128,7 +135,7 @@ function draw() {
   $("#cats").innerHTML = `<span class="chip ${!L.category ? "on" : ""}" data-v="">Tout</span>` + shelves.map((s) =>
     `<span class="chip ${L.category === s.id ? "on" : ""}" data-v="${s.id}">${s.icon} ${esc(s.label)}<span class="n">${counts[s.id]}</span></span>`).join("");
   $("#cats").onclick = (e) => { const ch = e.target.closest(".chip"); if (!ch) return; L.category = ch.dataset.v; draw(); };
-  const items = L.items || [];
+  const items = (L.items || []).filter((i) => inSide(i.category));
   const totV = items.reduce((v, i) => v + (i.estimated_value || 0) * (i.quantity || 1), 0);
   const totQ = items.reduce((n, i) => n + (i.quantity || 1), 0);
   $("#lib-sub").innerHTML = `<b>${eur(totV, true)}</b> · ${totQ} objet${totQ > 1 ? "s" : ""}${L.data.komga?.ok ? ` · Komga relié` : ""}`;
@@ -294,6 +301,7 @@ const COLS = [
 
 function tableRows() {
   let rows = (L.items || []).filter((i) => {
+    if (!inSide(i.category)) return false;
     if (L.category && i.category !== L.category) return false;
     if (L.condition && i.condition !== L.condition) return false;
     if (L.location && i.location !== L.location) return false;

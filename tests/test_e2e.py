@@ -63,7 +63,7 @@ def handler(req: httpx.Request):
     if "boutique.test/bougie-vanille" in u:
         return httpx.Response(200, headers={"content-type": "text/html"}, text='<html><head><meta property="og:image" content="https://boutique.test/img.jpg">'
             '<script type="application/ld+json">{"@context":"https://schema.org","@type":"Product","name":"Bougie parfumée Vanille Bourbon 180 g","brand":{"@type":"Brand","name":"Maison Lumière"},'
-            '"image":["https://boutique.test/bougie.jpg"],"offers":{"@type":"Offer","price":"24.90","priceCurrency":"EUR"}}</script></head></html>')
+            '"image":["https://boutique.test/bougie.jpg"],"description":"Bougie en cire de soja, mèche coton, 45 h de combustion.","color":"Ivoire","material":"Cire de soja","weight":{"@type":"QuantitativeValue","value":"180","unitText":"g"},"offers":{"@type":"Offer","price":"24.90","priceCurrency":"EUR"}}</script></head></html>')
     # ---- Komga
     if "komga.test" in u:
         p = req.url.path
@@ -127,6 +127,14 @@ ok(r["item"]["category"] == "livre", "classé en livre")
 r = c.get("/api/lookup/barcode/3760099990017").json()
 ok(r["found"] and r["item"]["title"] == "Bougie parfumée Vanille Bourbon 180 g" and r["item"]["subtitle"] == "Maison Lumière", "bougie identifiée par le web")
 ok(r["item"]["cover_url"] == "https://boutique.test/bougie.jpg" and r["item"]["extra"]["retail_price"] == 24.9, "photo et prix neuf récupérés")
+x = r["item"]["extra"]
+ok(x["color"] == "Ivoire" and x["material"] == "Cire de soja" and x["weight"] == "180 g" and "soja" in x["summary"], "couleur, matière, poids, description récupérés")
+ok(r["item"]["category"] == "maison", "classée en Maison & déco")
+sid = r["scan_id"]
+c.patch(f"/api/scans/{sid}", json={"asked_price": 3})
+h = c.get("/api/scans?full=1").json()
+ok(h["total"] >= 2 and any(s["id"] == sid and s["asked_price"] == 3 for s in h["scans"]), "historique des scans avec prix demandé")
+ok(c.get(f"/api/scans/{sid}").json()["item"]["title"].startswith("Bougie"), "un scan de l'historique se rouvre sans relancer la recherche")
 
 # scan d'un manga
 r = c.get("/api/lookup/barcode/9782723489891").json()

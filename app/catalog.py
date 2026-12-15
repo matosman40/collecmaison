@@ -195,3 +195,10 @@ FIELDS = {
     "autre": [F("subtitle", "Marque", table=True), F("platform", "Modèle"), F("year", "Année", "number"), F("x.size", "Dimensions"),
               F("x.material", "Matière")] + COMMON_END,
 }
+
+# champs remplis automatiquement depuis les fiches des magasins, visibles sur toutes les fiches
+AUTO_FIELDS = [F("x.model", "Modèle / référence"), F("x.color", "Couleur"), F("x.material", "Matière"), F("x.size", "Dimensions"),
+               F("x.weight", "Poids"), F("x.retail_price", "Prix neuf constaté (€)", "number"), F("x.rating", "Note des acheteurs")]
+for _k in ("jouet", "console", "jeu_video", "jeu_societe", "lego", "maison", "autre", "film", "cd", "vinyle"):
+    _have = {f["key"] for f in FIELDS[_k]}
+    FIELDS[_k] = [f for f in FIELDS[_k] if f["key"] not in ("x.genres", "x.summary")] + [f for f in AUTO_FIELDS if f["key"] not in _have] + COMMON_END

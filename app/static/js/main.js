@@ -5,7 +5,7 @@ import { viewItem, openItemSheet } from "./item.js";
 import { viewScan, stopCamera } from "./scan.js";
 import { viewLecture, viewSerie } from "./reading.js";
 import { viewReader, leaveReader } from "./reader.js";
-import { viewStats, viewWishlist, viewSettings } from "./pages.js";
+import { viewStats, viewWishlist, viewSettings, viewHistory } from "./pages.js";
 
 const NAV = [["biblio", "library", "Bibliothèque"], ["lecture", "read", "Lecture"], ["scan", "scan", "Scanner"], ["envies", "star", "Envies"], ["stats", "chart", "Valeur"]];
 
@@ -25,7 +25,7 @@ async function route() {
   if (v !== "scan") await stopCamera();
   if (v !== "lire") { leaveReader(); document.body.classList.remove("reading"); }
   closeSheet(true); closePick();
-  const tab = { item: "biblio", serie: "biblio", kserie: "lecture", lire: "lecture" }[v] || v;
+  const tab = { item: "biblio", serie: "biblio", kserie: "lecture", lire: "lecture", historique: "scan" }[v] || v;
   $$(".nav a").forEach((x) => x.classList.toggle("active", x.dataset.v === tab));
   scrollTo(0, 0);
   try {
@@ -35,6 +35,7 @@ async function route() {
     if (v === "envies") return await viewWishlist();
     if (v === "stats") return await viewStats();
     if (v === "reglages") return await viewSettings();
+    if (v === "historique") return await viewHistory();
     if (v === "item" && a) return await viewItem(a);
     if (v === "serie" && a) return await viewSerie("papier", a, b || "");
     if (v === "kserie" && a) return await viewSerie("komga", a);

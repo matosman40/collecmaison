@@ -21,7 +21,7 @@ from . import cards, catalog, config, db, enrich, komga, providers, tunnel
 from .config import get as cfg
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
-VERSION = "2.6.0"
+VERSION = "2.7.0"
 BUILD = os.environ.get("BUILD_SHA", "")[:7]
 
 app = FastAPI(title="CollecMaison", version=VERSION)
@@ -458,8 +458,12 @@ async def item_estimate(item_id: int):
 
 
 @app.post("/api/estimate")
-async def estimate_any(request: Request):
-    return await compute_estimate(await request.json())
+async def estimate_any(request: Request, log: int = 0):
+    body = await request.json()
+    est = await compute_estimate(body)
+    if log:
+        est["scan_id"] = log_scan("titre", body.get("title", ""), body, est)
+    return est
 
 
 _refresh_state = {"running": False, "done": 0, "total": 0}
@@ -536,12 +540,19 @@ async def lookup_barcode(code: str, condition: str = "", asked: float | None = N
     est = await compute_estimate(found) if found.get("title") or code else None
     if est and not found.get("title"):
         est["links"] = providers.quick_links(code)
-    with db.connect() as c:
-        c.execute("INSERT INTO scans(query,title,category,cover_url,market_value,asked_price) VALUES (?,?,?,?,?,?)",
-                  (code, found.get("title", ""), found.get("category", ""), found.get("cover_url", ""),
-                   (est or {}).get("market", {}).get("median") if est and est.get("market") else None, asked))
     diag = providers.LAST_DIAG.get(code.upper())
-    return {"found": bool(found.get("title")), "item": found, "owned": owned, "estimate": est, "diag": diag}
+    scan_id = log_scan("barcode", code, found, est, asked)
+    return {"found": bool(found.get("title")), "item": found, "owned": owned, "estimate": est, "diag": diag, "scan_id": scan_id}
+
+
+def log_scan(kind, query, item, est, asked=None):
+    with db.connect() as c:
+        cur = c.execute("""INSERT INTO scans(query,title,subtitle,category,cover_url,market_value,asked_price,kind,item_json,estimate_json,condition)
+                           VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                        (query, (item or {}).get("title", ""), (item or {}).get("subtitle", ""), (item or {}).get("category", ""), (item or {}).get("cover_url", ""),
+                         ((est or {}).get("market") or {}).get("median"), asked, kind, json.dumps(item or {}, ensure_ascii=False),
+                         json.dumps(est or {}, ensure_ascii=False), (item or {}).get("condition", "")))
+        return cur.lastrowid
 
 
 @app.get("/api/lookup/text")
@@ -557,7 +568,7 @@ async def cards_search(game: str, q: str):
 
 
 @app.get("/api/cards/{game}/{card_id:path}")
-async def card_detail(game: str, card_id: str, finish: str = "", condition: str = "NM"):
+async def card_detail(game: str, card_id: str, finish: str = "", condition: str = "NM", log: int = 0):
     if game not in cards.DETAIL:
         raise HTTPException(400)
     det = await cards.DETAIL[game](card_id)
@@ -571,13 +582,59 @@ async def card_detail(game: str, card_id: str, finish: str = "", condition: str 
     det["estimate"] = {"market": market, "adjusted": round(market["median"] * coef, 2) if market else None, "coef": coef,
                        "sources": [market] if market else [],
                        "links": providers.quick_links(f"{det['title']} {det.get('number', '')}".strip(), "carte", game)}
+    if log:
+        det["scan_id"] = log_scan("carte", det["title"], {**item, "cover_url": det.get("image", ""), "set_name": det.get("set_name", ""),
+                                                          "subtitle": det.get("set_name", ""), "rarity": det.get("rarity", "")}, det["estimate"])
     return det
 
 
 @app.get("/api/scans")
-async def scans(limit: int = 50):
+async def scans(limit: int = 50, offset: int = 0, q: str = "", full: int = 0):
+    where, args = "", []
+    if q:
+        where, args = "WHERE title LIKE ? OR query LIKE ? OR subtitle LIKE ?", [f"%{q}%"] * 3
     with db.connect() as c:
-        return [dict(r) for r in c.execute("SELECT * FROM scans ORDER BY id DESC LIMIT ?", (limit,))]
+        rows = [dict(r) for r in c.execute(f"SELECT * FROM scans {where} ORDER BY id DESC LIMIT ? OFFSET ?", args + [min(limit, 2000), offset])]
+        total = c.execute(f"SELECT COUNT(*) FROM scans {where}", args).fetchone()[0]
+    for r in rows:
+        for k in ("item_json", "estimate_json"):
+            v = r.pop(k, "") or ""
+            if full:
+                try:
+                    r[k.replace("_json", "")] = json.loads(v) if v else None
+                except Exception:
+                    r[k.replace("_json", "")] = None
+    return rows if not full else {"total": total, "scans": rows}
+
+
+@app.get("/api/scans/{scan_id}")
+async def scan_one(scan_id: int):
+    with db.connect() as c:
+        r = c.execute("SELECT * FROM scans WHERE id=?", (scan_id,)).fetchone()
+    if not r:
+        raise HTTPException(404)
+    r = dict(r)
+    item = json.loads(r.get("item_json") or "{}") or {"title": r["title"], "barcode": r["query"], "category": r["category"]}
+    est = json.loads(r.get("estimate_json") or "{}") or None
+    owned = _owned_matches(barcode=item.get("barcode", ""), ref=item.get("ref_external", ""))
+    return {"found": bool(item.get("title")), "item": item, "estimate": est, "owned": owned, "scan_id": scan_id, "scan": {k: r[k] for k in ("created_at", "asked_price", "added_item_id", "kind")}}
+
+
+@app.patch("/api/scans/{scan_id}")
+async def scan_update(scan_id: int, request: Request):
+    body = await request.json()
+    with db.connect() as c:
+        for k in ("asked_price", "added_item_id", "condition"):
+            if k in body:
+                c.execute(f"UPDATE scans SET {k}=? WHERE id=?", (body[k], scan_id))
+    return {"ok": True}
+
+
+@app.delete("/api/scans/{scan_id}")
+async def scan_delete(scan_id: int):
+    with db.connect() as c:
+        c.execute("DELETE FROM scans WHERE id=?", (scan_id,))
+    return {"ok": True}
 
 
 @app.delete("/api/scans")

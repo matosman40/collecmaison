@@ -198,14 +198,40 @@ HANDLERS = {"livre": _books, "manga": _books, "bd": _books, "livre_enfant": _boo
             "lego": _lego, "jeu_societe": _boardgame}
 
 
+async def _generic(c, it):
+    """Pour tous les objets : recherche web du code-barres (ou du nom) puis lecture de la fiche d'un magasin."""
+    from .providers import web_identify
+    q = it.get("barcode") or " ".join(x for x in [it.get("title"), it.get("subtitle"), it.get("platform"), it.get("number")] if x)
+    if not q:
+        return {}, {}
+    r = await web_identify(c, q)
+    if not r:
+        return {}, {}
+    cols = {k: r[k] for k in ("cover_url", "subtitle") if r.get(k)}
+    ext = {k: v for k, v in (r.get("extra") or {}).items() if k != "web_titles"}
+    return cols, ext
+
+
 async def enrich(it: dict, force_cover=False):
-    """Renvoie (colonnes à mettre à jour, extra fusionné)."""
+    """Renvoie (colonnes à mettre à jour, extra fusionné). Source spécialisée d'abord, puis le web pour compléter."""
     h = HANDLERS.get(it.get("category"))
     extra = dict(it.get("extra") or {})
-    if not h:
+    if it.get("category") == "carte":
         return {}, extra
     async with client() as c:
-        cols, ext = await h(c, it)
+        cols, ext = (await h(c, it)) if h else ({}, {})
+        have_cover = cols.get("cover_url") or (it.get("cover_url") and not force_cover)
+        have_text = ext.get("summary") or extra.get("summary")
+        if not have_cover or not have_text:
+            try:
+                gcols, gext = await _generic(c, it)
+                for k, v in gcols.items():
+                    cols.setdefault(k, v)
+                for k, v in gext.items():
+                    if v and not ext.get(k):
+                        ext[k] = v
+            except Exception:
+                pass
     upd = {}
     for k, v in cols.items():
         if v in (None, ""):

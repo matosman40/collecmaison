@@ -1,6 +1,8 @@
+import { renderResult } from "./scan.js";
+import { verdictHTML, sheet as openSheet, closeSheet as shut, debounce } from "./core.js";
 // Valeur & statistiques, envies, réglages
 import { $, $$, S, api, esc, eur, toast, cat, condLabel, coverSrc, chartSVG, view, phoneAccessHTML, bindCopy } from "./core.js";
-import { bookHTML, pickBook } from "./library.js";
+import { bookHTML, pickBook, READING } from "./library.js";
 
 let poll;
 export async function viewStats() {
@@ -17,11 +19,14 @@ export async function viewStats() {
       <div class="kpi"><div class="l">Plus-value latente</div><div class="v ${gain >= 0 ? "pos" : "neg"}">${gain >= 0 ? "+" : ""}${eur(gain, true)}</div></div>
       <div class="kpi"><div class="l">Ventes (${s.sold.n})</div><div class="v gold">${eur(s.sold.revenue, true)}</div></div>
       <div class="kpi"><div class="l">Bénéfice des ventes</div><div class="v ${s.sold.profit >= 0 ? "pos" : "neg"}">${eur(s.sold.profit, true)}</div></div>
+      <div class="kpi"><div class="l">📚 Lecture</div><div class="v gold">${eur(s.by_category.filter((c) => READING.includes(c.category)).reduce((v, c) => v + c.value, 0), true)}</div></div>
+      <div class="kpi"><div class="l">🧸 Objets</div><div class="v gold">${eur(s.by_category.filter((c) => !READING.includes(c.category)).reduce((v, c) => v + c.value, 0), true)}</div></div>
       <div class="kpi"><div class="l">Envies (${s.wishlist.n})</div><div class="v">${eur(s.wishlist.v, true)}</div></div></div>
     <div class="panel"><h3>Par type d'objet</h3><div class="bars">${s.by_category.map((c, i) => `<div class="bar"><span>${cat(c.category).icon} ${esc(cat(c.category).label)}</span>
       <div class="track"><div class="fill" style="width:${(c.value / maxC) * 100}%;animation-delay:${i * 60}ms"></div></div><span class="val">${eur(c.value, true)}</span></div>`).join("") || `<div class="loading">Rien pour l'instant</div>`}</div></div>
     ${s.top.length ? `<div class="panel"><h3>Les plus précieux</h3><div class="list">${s.top.map((t) => `<a class="li" href="#/item/${t.id}">${coverSrc(t) ? `<img src="${esc(coverSrc(t))}" loading="lazy">` : `<div class="ph">${cat(t.category).icon}</div>`}
       <div class="tx"><b style="color:var(--text)">${esc(t.title)}</b><span>${esc(condLabel(t.condition))}${t.quantity > 1 ? ` · ×${t.quantity}` : ""}</span></div><span class="val">${eur(t.estimated_value)}</span></a>`).join("")}</div></div>` : ""}
+    <div class="panel"><div class="row"><h3 class="grow" style="margin:0">🕘 Historique des scans</h3><a class="btn sm" href="#/historique">Voir tout →</a></div></div>
     <div class="panel"><h3>Mise à jour des prix</h3><p class="muted" style="margin-top:0;font-size:14px">${S.meta.auto_refresh_days ? `Automatique tous les ${S.meta.auto_refresh_days} jours.` : "Automatique désactivée."}</p>
       <div class="row"><button class="btn" id="all">↻ Tout actualiser maintenant</button><span class="muted" id="rs"></span></div></div>
     <div class="panel"><h3>Sauvegarde</h3><div class="btns"><a class="btn" href="/api/export.csv">⬇ Export Excel (CSV)</a><a class="btn" href="/api/backup.json">⬇ Sauvegarde complète</a>
@@ -83,4 +88,60 @@ export async function viewSettings() {
       viewSettings();
     } catch (err) { toast(err.message); }
   };
+}
+
+// ------------------------------------------------------------ historique de tout ce qui a été scanné / vérifié
+const KIND = { barcode: "📷 Code-barres", titre: "🔎 Titre", carte: "🃏 Carte" };
+export async function viewHistory() {
+  const v = view();
+  const h = { q: "", offset: 0, rows: [] };
+  v.innerHTML = `<div class="page-head"><div><h1>Historique</h1><div class="sub" id="hs">&nbsp;</div></div><a class="btn sm" href="#/scan">📷 Scanner</a></div>
+    <div class="toolbar"><div class="search"><svg viewBox="0 0 24 24" style="stroke:var(--faint);fill:none;stroke-width:2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+      <input class="input" id="hq" type="search" placeholder="Titre, code-barres…"></div><button class="btn sm ghost" id="hclr">Tout effacer</button></div>
+    <div id="hl"><div class="spinner"></div></div>`;
+  const day = (s) => new Date(s.replace(" ", "T") + "Z").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  const time = (s) => new Date(s.replace(" ", "T") + "Z").toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+  const load = async (more = false) => {
+    if (!more) { h.offset = 0; h.rows = []; }
+    const r = await api(`/api/scans?${new URLSearchParams({ q: h.q, limit: 100, offset: h.offset, full: 1 })}`);
+    h.rows = h.rows.concat(r.scans); h.offset += r.scans.length;
+    const added = h.rows.filter((x) => x.added_item_id).length;
+    $("#hs").innerHTML = `<b>${r.total}</b> recherche${r.total > 1 ? "s" : ""} · ${added} ajoutée${added > 1 ? "s" : ""} à la bibliothèque`;
+    let last = "", html = "";
+    for (const s of h.rows) {
+      const d = day(s.created_at);
+      if (d !== last) { html += `<div class="h3" style="margin:18px 2px 8px;text-transform:none;letter-spacing:0;font-size:13px">${esc(d.charAt(0).toUpperCase() + d.slice(1))}</div>`; last = d; }
+      const val = s.market_value, est = s.estimate || {};
+      const resale = est.adjusted || val;
+      const vd = resale && s.asked_price ? verdictHTML(resale, s.asked_price).match(/class="verdict (v-\w+)"/)?.[1] : "";
+      const vlabel = { "v-great": ["Très bonne affaire", "good"], "v-good": ["Bonne affaire", "good"], "v-meh": ["Marge faible", "mid"], "v-bad": ["À éviter", "bad"] }[vd];
+      html += `<div class="li" data-sid="${s.id}">${s.cover_url ? `<img src="${esc(s.cover_url)}" loading="lazy" onerror="this.style.visibility='hidden'">` : `<div class="ph">${cat(s.category).icon}</div>`}
+        <div class="tx"><b>${esc(s.title || `Code ${s.query}`)}</b><span>${time(s.created_at)} · ${KIND[s.kind] || "📷"}${s.category ? ` · ${esc(cat(s.category).label)}` : ""}${s.asked_price ? ` · demandé ${eur(s.asked_price)}` : ""}</span>
+          <div class="row" style="gap:5px;margin-top:4px">${s.added_item_id ? `<span class="badge good">✓ dans la biblio</span>` : ""}${vlabel ? `<span class="badge ${vlabel[1]}">${vlabel[0]}</span>` : ""}${!s.title ? `<span class="badge">non reconnu</span>` : ""}</div></div>
+        <div style="text-align:right"><span class="val ${val ? "" : "none"}">${val ? eur(resale) : "—"}</span><br><button class="btn sm ghost" data-del="${s.id}" style="padding:4px 8px;margin-top:4px" title="Retirer">✕</button></div></div>`;
+    }
+    $("#hl").innerHTML = h.rows.length ? `<div class="list">${html}</div>${h.offset < r.total ? `<div style="text-align:center;margin:18px"><button class="btn" id="hmore">Voir plus</button></div>` : ""}`
+      : `<div class="empty"><div class="e">🕘</div><h3>Aucun scan pour l'instant</h3>Tout ce que tu scannes ou vérifies (codes-barres, titres, cartes) s'affichera ici, avec la valeur et le prix demandé.</div>`;
+    const hm = $("#hmore"); if (hm) hm.onclick = () => load(true);
+  };
+  $("#hq").oninput = debounce((e) => { h.q = e.target.value.trim(); load(); }, 250);
+  $("#hclr").onclick = () => {
+    const sh = openSheet(`<h2>Effacer tout l'historique ?</h2><p class="muted">Les objets déjà ajoutés à ta bibliothèque ne sont pas touchés.</p>
+      <div class="btns"><button class="btn ghost" onclick="closeSheet()">Annuler</button><button class="btn danger" id="hok">Effacer</button></div>`);
+    $("#hok", sh).onclick = async () => { await api("/api/scans", { method: "DELETE" }); shut(); load(); };
+  };
+  $("#hl").onclick = async (e) => {
+    const del = e.target.closest("[data-del]");
+    if (del) { e.stopPropagation(); await api(`/api/scans/${del.dataset.del}`, { method: "DELETE" }); return load(); }
+    const li = e.target.closest(".li"); if (!li) return;
+    const sh = openSheet(`<div id="hres"><div class="spinner"></div></div>`);
+    try {
+      const res = await api(`/api/scans/${li.dataset.sid}`);
+      const box = $("#hres", sh);
+      renderResult(box, res, { onDone: () => { shut(); load(); } });
+      box.insertAdjacentHTML("afterbegin", `<p class="muted" style="font-size:12.5px;margin:0 0 8px">Recherche du ${esc(day(res.scan.created_at))} à ${time(res.scan.created_at)}${res.item.barcode ? ` · <a href="#" id="relook">relancer la recherche</a>` : ""}</p>`);
+      const rl = $("#relook", sh); if (rl) rl.onclick = async (ev) => { ev.preventDefault(); box.innerHTML = `<div class="spinner"></div>`; renderResult(box, await api(`/api/lookup/barcode/${encodeURIComponent(res.item.barcode)}`), { onDone: () => { shut(); load(); } }); };
+    } catch (err) { toast(err.message); }
+  };
+  load();
 }

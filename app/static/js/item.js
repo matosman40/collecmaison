@@ -123,6 +123,7 @@ export async function viewItem(id) {
   const fields = (S.meta.fields[c] || []).filter((f) => !["x.summary", "x.tracklist"].includes(f.key));
   const kv = [["Type", `${cat(c).icon} ${esc(cat(c).label)}`],
     ...fields.map((f) => { const val = getVal(it, f.key); return val ? [esc(f.label), esc(optLabel(f, val))] : null; }).filter(Boolean),
+    x.product_url && ["Fiche du magasin", `<a href="${esc(x.product_url)}" target="_blank" rel="noopener">${esc(new URL(x.product_url).hostname.replace("www.", ""))} ↗</a>`],
     it.barcode && ["Code-barres", esc(it.barcode)], it.location && ["Rangement", esc(it.location)], ["Statut", esc(statusLabel(it.status))],
     it.purchase_price != null && ["Acheté", eur(it.purchase_price) + (it.purchase_date ? ` le ${new Date(it.purchase_date).toLocaleDateString("fr-FR")}` : "")],
     it.status === "sold" && it.sale_price != null && ["Vendu", eur(it.sale_price)], ["Ajouté le", esc((it.created_at || "").slice(0, 10).split("-").reverse().join("/"))]].filter(Boolean);

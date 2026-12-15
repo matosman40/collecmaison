@@ -672,6 +672,28 @@ async def web_identify(c, code):
                         item["extra"]["retail_source"] = urlparse(u).netloc.replace("www.", "")
                     except ValueError:
                         pass
+                # le maximum d'informations de la fiche produit
+                desc = (prod or {}).get("description") or (meta("og:description").group(1) if meta("og:description") else "") \
+                    or (meta("description").group(1) if meta("description") else "")
+                if desc:
+                    item["extra"]["summary"] = html.unescape(re.sub(r"<[^>]+>", " ", str(desc))).strip()[:1500]
+                p_ = prod or {}
+                val = lambda v: (f"{v.get('value', '')} {v.get('unitText') or v.get('unitCode') or ''}".strip() if isinstance(v, dict) else str(v or "")).strip()
+                for src, dst in (("color", "color"), ("material", "material"), ("weight", "weight"), ("model", "model"), ("mpn", "model"),
+                                 ("sku", "sku"), ("category", "genres"), ("size", "size")):
+                    v = p_.get(src)
+                    if isinstance(v, list):
+                        v = ", ".join(val(x) for x in v[:4])
+                    v = val(v) if v else ""
+                    if v and not item["extra"].get(dst):
+                        item["extra"][dst] = html.unescape(v)[:160]
+                dims = [val(p_.get(k)) for k in ("width", "height", "depth") if p_.get(k)]
+                if dims and not item["extra"].get("size"):
+                    item["extra"]["size"] = " × ".join(dims)
+                rating = p_.get("aggregateRating") or {}
+                if isinstance(rating, dict) and rating.get("ratingValue"):
+                    item["extra"]["rating"] = f"{rating.get('ratingValue')}/5 ({rating.get('reviewCount') or rating.get('ratingCount') or '?'} avis)"
+                item["extra"]["product_url"] = u
                 item["category"] = guess_category(f"{title} {' '.join(titles)}")
                 break
         except Exception:

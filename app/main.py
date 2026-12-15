@@ -23,7 +23,7 @@ from . import cards, catalog, config, db, enrich, komga, providers, tunnel
 from .config import get as cfg
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
-VERSION = "2.15.1"
+VERSION = "2.16.0"
 BUILD = os.environ.get("BUILD_SHA", "")[:7]
 BUILD_DATE = os.environ.get("BUILD_DATE", "")  # ex : 2026-12-15T13:20 (heure de Paris), posé par GitHub Actions
 
@@ -778,7 +778,7 @@ def _physical_groups(rows):
                  f"/media/photos/{it['photo']}" if it.get("photo") else it.get("cover_url") or "")
         vol = komga.vol_number(it.get("volume"))
         if not g:
-            g = sh[key] = {"key": key, "category": it["category"], "title": it["title"], "subtitle": it.get("subtitle") or it.get("platform") or "",
+            g = sh[key] = {"key": key, "category": it["category"], "title": it["title"], "subtitle": it.get("subtitle") or it.get("platform") or "", "platform": it.get("platform") or "",
                            "cover": cover, "first_vol": vol, "count": 0, "qty": 0, "volumes": [], "value": 0.0,
                            "item_id": it["id"], "condition": it.get("condition", "")}
         g["count"] += 1
@@ -879,25 +879,61 @@ async def biblio_group(category: str, key: str):
     return _tome_map(items, kseries, kbooks)
 
 
+def _komga_kind(kbooks) -> str:
+    """Les séries Komga téléchargées chapitre par chapitre (scans) ne sont pas des tomes : on ne les mélange pas."""
+    if not kbooks:
+        return ""
+    chap = sum(1 for b in kbooks if re.search(r"(?i)\b(chap(itre|ter)?|ch\.|ep(isode)?)\b", f"{b.get('title', '')}"))
+    vols = sum(1 for b in kbooks if re.search(r"(?i)\b(tome|vol(ume)?|t\.?\s*\d)", f"{b.get('title', '')}"))
+    if vols >= len(kbooks) * 0.5:
+        return "volumes"
+    pages = [b.get("pages") or 0 for b in kbooks if b.get("pages")]
+    avg = sum(pages) / len(pages) if pages else 0
+    if chap >= len(kbooks) * 0.5 or (avg and avg < 70) or len(kbooks) > 160:
+        return "chapters"
+    return "volumes"
+
+
+def _ranges(nums):
+    """[1,2,3,5,7,8] -> « 1–3 · 5 · 7–8 »"""
+    out, run = [], []
+    for n in sorted(set(nums)):
+        if run and n == run[-1] + 1:
+            run.append(n)
+        else:
+            if run:
+                out.append(f"{run[0]}–{run[-1]}" if len(run) > 2 else " · ".join(map(str, run)))
+            run = [n]
+    if run:
+        out.append(f"{run[0]}–{run[-1]}" if len(run) > 2 else " · ".join(map(str, run)))
+    return " · ".join(out)
+
+
 def _tome_map(items, kseries, kbooks):
+    kind = _komga_kind(kbooks)
     tomes = {}
+
     def slot(n):
-        return tomes.setdefault(n or "?", {"number": n or "?", "physical": [], "komga": None})
+        return tomes.setdefault(n or "?", {"number": n or "?", "physical": [], "wish": [], "komga": None})
+
+    owned_items = [it for it in items if it.get("status") != "wishlist"]
     for it in items:
-        slot(komga.vol_number(it.get("volume")))["physical"].append(
-            {"id": it["id"], "condition": it.get("condition", ""), "quantity": it.get("quantity", 1), "status": it.get("status"),
-             "value": it.get("estimated_value"), "title": it["title"],
-             "cover": (f"/media/covers/{it['cover_local']}" if it.get("cover_local") else it.get("cover_url") or "")})
-    for b in kbooks:
-        slot(b["number"])["komga"] = b
+        rec = {"id": it["id"], "condition": it.get("condition", ""), "quantity": it.get("quantity", 1), "status": it.get("status"),
+               "value": it.get("estimated_value"), "title": it["title"],
+               "cover": (f"/media/covers/{it['cover_local']}" if it.get("cover_local") else it.get("cover_url") or "")}
+        slot(komga.vol_number(it.get("volume")))["wish" if it.get("status") == "wishlist" else "physical"].append(rec)
+    if kind == "volumes":
+        for bk in kbooks:
+            slot(bk["number"])["komga"] = bk
+
     def sortkey(t):
         try:
             return (0, float(t["number"]))
         except ValueError:
             return (1, 0)
     lst = sorted(tomes.values(), key=sortkey)
-    nums = [float(t["number"]) for t in lst if t["number"] != "?" and float(t["number"]).is_integer()]
-    total = 0
+    nums = [float(t["number"]) for t in lst if t["number"] != "?" and (t["physical"] or t["komga"]) and float(t["number"]).is_integer()]
+    total, sstatus = 0, ""
     for it in items:
         x = it.get("extra") or {}
         if isinstance(x, str):
@@ -909,25 +945,32 @@ def _tome_map(items, kseries, kbooks):
             total = max(total, int(float(x.get("volumes_total") or 0)))
         except Exception:
             pass
-        sstatus = x.get("status") or locals().get("sstatus", "")
-    try:
-        total = max(total, int(((kseries or {}).get("total_books")) or 0))
-    except Exception:
-        pass
-    if total and total < 400:
-        nums.append(float(total))
-    sstatus = locals().get("sstatus", "") or ((kseries or {}).get("status") or "").replace("ENDED", "Terminée").replace("ONGOING", "En cours").replace("HIATUS", "En pause").replace("ABANDONED", "Arrêtée")
-    missing = []
-    if nums:
-        have_phys = {float(t["number"]) for t in lst if t["physical"] and t["number"] != "?"}
-        missing = [str(int(n)) for n in range(1, int(max(nums)) + 1) if float(n) not in have_phys]
+        sstatus = sstatus or x.get("status", "")
+    if kind == "volumes":
+        try:
+            total = max(total, int(((kseries or {}).get("total_books")) or 0))
+        except Exception:
+            pass
+    sstatus = sstatus or {"ENDED": "Terminée", "ONGOING": "En cours", "HIATUS": "En pause", "ABANDONED": "Arrêtée"}.get((kseries or {}).get("status", ""), "")
+    last = int(max(nums + ([float(total)] if 0 < total < 400 else []))) if (nums or total) else 0
+    have_phys = {int(float(t["number"])) for t in lst if t["physical"] and t["number"] != "?" and float(t["number"]).is_integer()}
+    missing = [n for n in range(1, last + 1) if n not in have_phys]
+    wished = {int(float(t["number"])) for t in lst if t["wish"] and t["number"] != "?" and float(t["number"]).is_integer()}
     first = items[0] if items else {}
+    chapters = []
+    if kind == "chapters":
+        chapters = sorted(kbooks, key=lambda bk: float(bk.get("number_sort") or komga.vol_number(bk.get("number")) or 0))
+    title = (kseries or {}).get("title") or providers.series_name(first.get("title", "")) or first.get("title", "")
+    phys_tomes = [t for t in lst if t["physical"]]
     return {
-        "title": (kseries or {}).get("title") or providers.series_name(first.get("title", "")) or first.get("title", ""),
-        "category": first.get("category", "manga"), "authors": (kseries or {}).get("authors") or first.get("subtitle", ""),
+        "title": title, "category": first.get("category", "manga"),
+        "authors": (kseries or {}).get("authors") or first.get("subtitle", ""),
         "publisher": first.get("publisher", "") or (kseries or {}).get("publisher", ""), "summary": (kseries or {}).get("summary", ""),
-        "komga": kseries, "tomes": lst, "missing_physical": missing, "volumes_total": total, "status": sstatus,
-        "physical_count": sum(1 for t in lst if t["physical"]), "komga_count": sum(1 for t in lst if t["komga"]),
+        "komga": kseries, "komga_kind": kind, "tomes": lst, "chapters": chapters,
+        "missing_physical": [str(n) for n in missing], "missing_ranges": _ranges(missing), "wished": sorted(wished),
+        "volumes_total": total, "last_known": last, "status": sstatus,
+        "physical_count": len(phys_tomes), "copies": sum(p.get("quantity") or 1 for t in phys_tomes for p in t["physical"]),
+        "komga_count": len(kbooks), "komga_read": sum(1 for bk in kbooks if bk.get("completed")),
         "value": round(sum((p["value"] or 0) * (p["quantity"] or 1) for t in lst for p in t["physical"]), 2),
         "cover": next((p["cover"] for t in lst for p in t["physical"] if p["cover"]), "") or ((kseries or {}).get("thumb") or ""),
     }
@@ -1753,3 +1796,49 @@ async def series_wishlist(request: Request, bg: BackgroundTasks):
     for i in made:
         bg.add_task(fix_cover, i)
     return {"created": len(made)}
+
+
+# ---- « ce n'est pas le bon » : on choisit la bonne fiche dans les résultats de recherche, et on la réapplique
+@app.post("/api/items/{item_id}/reidentify")
+async def reidentify(item_id: int, request: Request):
+    ch = (await request.json()).get("item") or {}
+    with db.connect() as c:
+        it = db.row_to_dict(c.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone())
+    if not it:
+        raise HTTPException(404)
+    upd = {}
+    for k in ("title", "subtitle", "publisher", "year", "barcode", "ref_external", "source", "platform", "game", "set_name", "number"):
+        v = ch.get(k)
+        if v not in (None, ""):
+            upd[k] = str(v)
+    if ch.get("category") in catalog.CATEGORY_IDS and not (it["category"] in BOOKISH and ch["category"] == "livre" and it["category"] != "livre"):
+        upd["category"] = ch["category"]
+    if it.get("volume") and upd.get("title") and it["category"] in BOOKISH and not re.search(rf"\b{re.escape(str(it['volume']))}\b", upd["title"]):
+        serie = providers.series_name(upd["title"]) or upd["title"]
+        upd["title"] = f"{serie} — Tome {it['volume']}"
+    x = dict(it.get("extra") or {})
+    for k, v in (ch.get("extra") or {}).items():
+        if v:
+            x[k] = v
+    if upd.get("title") and it.get("volume"):
+        x["series"] = providers.series_name(upd["title"])
+    x.pop("tmdb_id", None) if ch.get("source") != "tmdb" else None
+    upd["extra"] = json.dumps(x, ensure_ascii=False)
+    upd["cover_url"] = ch.get("cover_url") or ""
+    upd["cover_local"] = ""
+    with db.connect() as c:
+        c.execute(f"UPDATE items SET {','.join(f'{k}=?' for k in upd)}, updated_at=datetime('now') WHERE id=?", list(upd.values()) + [item_id])
+    try:
+        await enrich_item(item_id, force_cover=not upd["cover_url"])
+    except Exception:
+        pass
+    try:
+        await fix_cover(item_id, force=not upd["cover_url"])
+    except Exception:
+        pass
+    with db.connect() as c:
+        r = c.execute("SELECT cover_url, cover_local FROM items WHERE id=?", (item_id,)).fetchone()
+    if r and r["cover_url"] and not r["cover_local"]:
+        await _download_cover(item_id, r["cover_url"])
+    with db.connect() as c:
+        return _item_full(c, item_id)

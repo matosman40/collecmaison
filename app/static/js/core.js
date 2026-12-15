@@ -255,3 +255,16 @@ function enhanceRow(row) {
 }
 const _hsObs = new MutationObserver(() => { clearTimeout(_hsObs.t); _hsObs.t = setTimeout(() => document.querySelectorAll(".shelf-row, .chips").forEach((r) => r.classList.contains("chips") ? null : enhanceRow(r)), 120); });
 if (typeof document !== "undefined") _hsObs.observe(document.documentElement, { childList: true, subtree: true });
+
+
+// ------------------------------------------------------------ boîtier DVD / Blu-ray / 4K / coffret autour d'une affiche
+export function caseOf(platform) {
+  const p = String(platform || "");
+  if (!p || /^Num/i.test(p)) return null;
+  if (/4K/i.test(p)) return { cls: "case case-4k", label: "4K ULTRA HD" };
+  if (/steel/i.test(p)) return { cls: "case case-steel", label: "STEELBOOK" };
+  if (/blu/i.test(p)) return { cls: `case case-bd${/coffret/i.test(p) ? " case-box" : ""}`, label: /3D/i.test(p) ? "BLU-RAY 3D" : "BLU-RAY" };
+  if (/dvd/i.test(p)) return { cls: `case case-dvd${/coffret/i.test(p) ? " case-box" : ""}`, label: "DVD" };
+  if (/vhs/i.test(p)) return { cls: "case case-vhs", label: "VHS" };
+  return null;
+}

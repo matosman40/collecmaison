@@ -1,6 +1,7 @@
 // Bibliothèque : étagères, galerie, tableau — papier, mixte ou numérique (Komga)
 import { $, $$, S, api, esc, eur, toast, sheet, closeSheet, ic, cat, condShort, condClass, condLabel, coverSrc, statusLabel, complLabel,
   shapeFor, imgOr, allConds, debounce, trioHTML, view } from "./core.js";
+import { caseOf } from "./core.js";
 import { renderKomgaHome } from "./reading.js";
 import { spineHTML, tintSpines } from "./spines.js";
 
@@ -169,14 +170,16 @@ export function bookHTML(g, i = 0) {
   const series = BOOKISH.includes(g.category) && (g.count > 1 || g.komga || g.digital_only);
   const tags = [];
   if (g.digital_only) tags.push(`<span class="tag digital">💾 ${g.komga.books}</span>`);
-  else if (series) tags.push(`<span class="tag paper">📖 ${g.count}${g.komga ? `/${Math.max(g.komga.books, g.count)}` : ""}</span>`);
+  const chap = g.komga && g.komga.books > 150;   // Komga en chapitres (scans) : pas comparable aux tomes
+  if (g.digital_only) {}
+  else if (series) tags.push(`<span class="tag paper">📖 ${g.count}${g.komga && !chap ? `/${Math.max(g.komga.books, g.count)}` : ""}</span>`);
   else if (g.qty > 1) tags.push(`<span class="tag paper">×${g.qty}</span>`);
-  if (g.komga && !g.digital_only) tags.push(`<span class="tag digital">💾 ${g.komga.books}</span>`);
+  if (g.komga && !g.digital_only) tags.push(`<span class="tag digital">💾 ${g.komga.books}${chap ? " ch." : ""}</span>`);
   const sub = g.digital_only ? "Numérique" : series ? (g.volumes?.length ? `T.${g.volumes[0]}${g.volumes.length > 1 ? ` → ${g.volumes[g.volumes.length - 1]}` : ""}` : g.subtitle) : (g.subtitle || "");
   const prog = g.komga && g.komga.books ? (g.komga.read / g.komga.books) * 100 : 0;
   return `<div class="book ${shapeFor(g.category)}" data-key="${esc(g.key)}" data-cat="${g.category}" style="animation:rise .4s var(--ease) ${Math.min(i, 14) * 30}ms both">
     ${series && g.count > 1 ? `<div class="stack b"></div><div class="stack a"></div>` : ""}
-    <div class="bc">${imgOr(g.cover, g.title)}${tags.length ? `<div class="tags">${tags.join("")}</div>` : ""}${prog ? `<div class="pg"><i style="width:${prog}%"></i></div>` : ""}</div>
+    <div class="bc ${g.category === "film" ? caseOf(g.platform)?.cls || "" : ""}" data-label="${g.category === "film" ? esc(caseOf(g.platform)?.label || "") : ""}">${imgOr(g.cover, g.title)}${tags.length ? `<div class="tags">${tags.join("")}</div>` : ""}${prog ? `<div class="pg"><i style="width:${prog}%"></i></div>` : ""}</div>
     <div class="cap">${esc(g.title)}<span>${esc(sub) || "&nbsp;"}</span></div></div>`;
 }
 

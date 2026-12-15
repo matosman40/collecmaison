@@ -1,7 +1,7 @@
 // Fiche objet + formulaire (champs adaptés à chaque type d'objet)
 import { spineHTML, tintSpines } from "./spines.js";
 import { $, $$, S, api, esc, eur, toast, sheet, closeSheet, ic, cat, condsFor, condLabel, condClass, complLabel, statusLabel, coverSrc, coefFor,
-  pickerHTML, bindPicker, chartSVG, linksHTML, quickLinks, searchQueryFor, trioHTML, shapeFor, tilt, shrink, lightbox, round2, view } from "./core.js";
+  pickerHTML, bindPicker, chartSVG, linksHTML, quickLinks, searchQueryFor, trioHTML, shapeFor, tilt, shrink, lightbox, round2, view, caseOf } from "./core.js";
 
 const getVal = (it, key) => (key.startsWith("x.") ? (it.extra || {})[key.slice(2)] : it[key]);
 const optLabel = (f, o) => (f.key === "completeness" ? complLabel(o) : f.key === "game" ? (S.meta.card_games.find((g) => g.id === o)?.label || o) : f.key === "finish" ? ({ "": "Normale", holo: "Holo", reverse: "Reverse", foil: "Foil" }[o] ?? o) : o);
@@ -130,7 +130,7 @@ export async function viewItem(id) {
   const gain = it.estimated_value != null && it.purchase_price != null ? (it.estimated_value - it.purchase_price) * it.quantity : null;
   v.innerHTML = `
     <div class="hero"><div class="blur" style="background-image:url('${esc(x.backdrop || src)}')"></div>
-      <div class="in"><div class="cover3d"><div class="cv ${shape} ${["box", "card"].includes(shape) ? "contain" : ""}" id="cv">${src ? `<img src="${esc(src)}">` : cat(c).icon}<div class="shine"></div></div></div>
+      <div class="in"><div class="cover3d"><div class="cv ${shape} ${["box", "card"].includes(shape) ? "contain" : ""} ${c === "film" ? caseOf(it.platform)?.cls || "" : ""}" data-label="${c === "film" ? esc(caseOf(it.platform)?.label || "") : ""}" id="cv">${src ? `<img src="${esc(src)}">` : cat(c).icon}<div class="shine"></div></div></div>
         <div><span class="back" onclick="history.length > 1 ? history.back() : (location.hash='#/biblio')">${ic("back", 'style="width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2"')} Retour</span>
           <h1>${esc(it.title)}${it.volume ? ` <span class="muted" style="font-weight:400">T.${esc(it.volume)}</span>` : ""}</h1>
           <div class="by">${esc([it.subtitle, it.platform, it.publisher, it.year].filter(Boolean).join(" · "))}</div>
@@ -158,7 +158,7 @@ export async function viewItem(id) {
         ${chartSVG(it.history.map((h) => h.estimated_value))}
         <div class="row" style="margin-top:12px;position:relative;z-index:1"><button class="btn sm" id="b-ref">↻ Actualiser le prix</button><button class="btn sm" id="b-enr">✨ Infos & image</button></div></div>
       <div class="panel"><h3>Prix réels en occasion</h3>${linksHTML(quickLinks(searchQueryFor(it), c, it.game))}</div>
-      <div class="btns"><button class="btn primary" id="b-edit">✎ Modifier</button>${it.status !== "sold" ? `<button class="btn" id="b-sold">💶 Vendu</button>` : ""}</div>
+      <div class="btns"><button class="btn primary" id="b-edit">✎ Modifier</button><button class="btn" id="b-fix">🔎 Pas le bon ? Retrouver</button>${it.status !== "sold" ? `<button class="btn" id="b-sold">💶 Vendu</button>` : ""}</div>
       <div class="btns" style="margin-top:10px">${it.status === "wishlist" ? `<button class="btn" id="b-got">✓ Je l'ai eu</button>` : `<button class="btn" id="b-sale">${it.status === "for_sale" ? "Retirer de la vente" : "🏷️ En vente"}</button>`}
         <button class="btn" id="b-dup">⧉ Dupliquer</button><button class="btn danger" id="b-del">Supprimer</button></div>
     </div></div>`;
@@ -171,6 +171,7 @@ export async function viewItem(id) {
   $("#b-enr").onclick = async (e) => { e.target.disabled = true; e.target.textContent = "Recherche…";
     try { await api(`/api/items/${id}/enrich`, { method: "POST" }); toast("Fiche complétée ✨"); reload(); } catch (err) { toast(err.message); e.target.disabled = false; } };
   $("#b-edit").onclick = () => editSheet(it, reload);
+  $("#b-fix").onclick = () => fixSheet(it, reload);
   const bs = $("#b-sold"); if (bs) bs.onclick = () => {
     const sh = sheet(`<h2>Marquer comme vendu</h2><div class="field"><label>Prix de vente (€)</label><input class="input" id="sp" inputmode="decimal" value="${esc(it.estimated_value ?? "")}"></div>
       <div class="btns" style="margin-top:14px"><button class="btn ghost" onclick="closeSheet()">Annuler</button><button class="btn primary" id="sp-ok">Valider</button></div>`);
@@ -207,4 +208,53 @@ export async function viewItem(id) {
     if (b) { await api(`/api/photos/${b.dataset.pid}`, { method: "DELETE" }); return reload(); }
     const im = e.target.closest(".ph img"); if (im) lightbox(im.src);
   };
+}
+
+
+// ------------------------------------------------------------ mauvaise fiche : on cherche la bonne (titre, ISBN, code-barres) et on la réapplique
+function fixSheet(it, reload) {
+  const BOOK = ["livre", "manga", "bd", "livre_enfant", "livre_bebe", "magazine"];
+  const q0 = BOOK.includes(it.category) && it.volume ? `${(it.extra || {}).series || it.title.replace(/\s*[—–-]\s*tome.*$/i, "")} tome ${it.volume}` : it.title;
+  const sh = sheet(`<h2 style="margin-top:0">Retrouver la bonne fiche</h2>
+    <p class="muted" style="margin-top:-4px;font-size:13.5px">Tape le bon titre (ou l'ISBN / le code-barres), choisis le bon résultat : titre, auteur, image et infos sont remplacés. Ton état, ton prix d'achat et tes notes sont gardés.</p>
+    <form id="fx-f" class="row" style="gap:8px;flex-wrap:wrap"><input class="input" id="fx-q" value="${esc(q0)}" style="flex:1;min-width:200px">
+      <select class="input" id="fx-c" style="width:auto">${(S.meta.categories || []).map((c) => `<option value="${c.id}" ${c.id === it.category ? "selected" : ""}>${c.icon} ${esc(c.label)}</option>`).join("")}</select>
+      <button class="btn primary">Rechercher</button></form>
+    <div id="fx-r" style="margin-top:14px"></div>
+    <details style="margin-top:12px"><summary class="muted" style="cursor:pointer;font-size:13px">Juste changer le nom, sans chercher</summary>
+      <div class="row" style="gap:8px;margin-top:8px"><input class="input" id="fx-n" value="${esc(it.title)}" style="flex:1"><button class="btn" id="fx-save">Renommer</button></div></details>`);
+  const go = async (e) => {
+    e && e.preventDefault();
+    const q = $("#fx-q", sh).value.trim(), cat = $("#fx-c", sh).value, box = $("#fx-r", sh);
+    if (!q) return;
+    box.innerHTML = `<div class="spinner"></div>`;
+    let res = [];
+    try {
+      const digits = q.replace(/[\s-]/g, "");
+      if (/^\d{8,14}$|^\d{9}[\dX]$/i.test(digits)) {
+        const r = await api(`/api/lookup/barcode/${encodeURIComponent(digits)}`);
+        if (r.found) res = [r.item];
+      }
+      res = res.concat((await api(`/api/lookup/text?${new URLSearchParams({ q, category: cat })}`)).results || []);
+    } catch (err) { box.innerHTML = `<div class="ko">${esc(err.message)}</div>`; return; }
+    if (!res.length) { box.innerHTML = `<div class="muted" style="padding:14px 0">Aucun résultat. Essaie un autre titre, l'auteur, ou l'ISBN imprimé au dos.${cat !== "film" && !S.meta.services?.ebay ? " Pour les objets, la clé eBay (Réglages) donne beaucoup plus de résultats." : ""}</div>`; return; }
+    box.innerHTML = `<div class="fx-list">${res.slice(0, 24).map((r, i) => `<button class="fx-it" data-i="${i}">
+        <span class="fx-cv">${r.cover_url ? `<img src="${esc(r.cover_url)}" alt="" onerror="this.remove()">` : esc((S.meta.categories || []).find((c) => c.id === r.category)?.icon || "📦")}</span>
+        <span class="fx-tx"><b>${esc(r.title)}</b><span>${esc([r.subtitle, r.publisher, r.year].filter(Boolean).join(" · "))}</span><em>${esc(r.source || "")}${r.barcode ? ` · ${esc(r.barcode)}` : ""}</em></span></button>`).join("")}</div>`;
+    $$(".fx-it", box).forEach((b) => (b.onclick = async () => {
+      const r = res[+b.dataset.i];
+      $$(".fx-it", box).forEach((x) => (x.disabled = true)); b.classList.add("on");
+      try {
+        await api(`/api/items/${it.id}/reidentify`, { method: "POST", body: { item: { ...r, category: r.category || cat } } });
+        closeSheet(); toast("Fiche corrigée ✓"); window.dispatchEvent(new Event("cm:changed")); reload();
+      } catch (err) { toast(err.message); $$(".fx-it", box).forEach((x) => (x.disabled = false)); }
+    }));
+  };
+  $("#fx-f", sh).onsubmit = go;
+  $("#fx-save", sh).onclick = async () => {
+    const t = $("#fx-n", sh).value.trim(); if (!t) return;
+    await api(`/api/items/${it.id}`, { method: "PUT", body: { title: t } });
+    closeSheet(); toast("Renommé ✓"); window.dispatchEvent(new Event("cm:changed")); reload();
+  };
+  go();
 }

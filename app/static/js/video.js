@@ -1,5 +1,5 @@
 // Vidéothèque : DVD / Blu-ray physiques + bibliothèque Plex + films achetés en ligne (Apple TV, Google, Prime…)
-import { $, $$, api, esc, sheet, closeSheet, toast, view, debounce } from "./core.js";
+import { $, $$, api, esc, sheet, closeSheet, toast, view, debounce, caseOf } from "./core.js";
 import { openItemSheet } from "./item.js";
 
 const st = { source: localStorage.getItem("cm.vsrc") || "mix", kind: "", q: "" };
@@ -61,6 +61,12 @@ function filtered() {
   });
 }
 
+// le support le plus « noble » possédé donne le boîtier : 4K > Blu-ray > DVD ; un film seulement numérique reste une affiche
+const RANK = (p) => (/4K/i.test(p) ? 5 : /steel/i.test(p) ? 4 : /blu/i.test(p) ? 3 : /dvd/i.test(p) ? 2 : /vhs/i.test(p) ? 1 : 0);
+function caseFor(g) {
+  const best = [...g.physical].sort((a, b) => RANK(b.support) - RANK(a.support))[0];
+  return best ? caseOf(best.support || "DVD") : null;
+}
 function badges(g) {
   const b = [];
   const sup = [...new Set(g.physical.map((p) => supShort(p.support)))];
@@ -81,7 +87,7 @@ function draw() {
     return;
   }
   $("#vgrid").innerHTML = `<div class="vgrid">${list.map((g, i) => `<div class="vcard" data-i="${data.items.indexOf(g)}" style="--d:${Math.min(i, 30) * 18}ms">
-      <div class="vposter">${g.poster ? `<img loading="lazy" src="${esc(g.poster)}" alt="" onerror="this.remove()">` : ""}<div class="vph">${esc(g.title)}</div>
+      <div class="vposter ${caseFor(g)?.cls || ""}" data-label="${esc(caseFor(g)?.label || "")}">${g.poster ? `<img loading="lazy" src="${esc(g.poster)}" alt="" onerror="this.remove()">` : ""}<div class="vph">${esc(g.title)}</div>
         ${g.plex?.viewed ? `<span class="vseen" title="Vu dans Plex">✓</span>` : ""}${g.kind === "serie" ? `<span class="vkind">Série</span>` : ""}</div>
       <div class="vt">${esc(g.title)}</div><div class="vy">${esc(g.year || "")}</div><div class="vbs">${badges(g)}</div></div>`).join("")}</div>`;
   $$(".vcard").forEach((c) => (c.onclick = () => detail(data.items[+c.dataset.i])));
@@ -90,7 +96,7 @@ function draw() {
 function detail(g) {
   const p = g.plex;
   const sh = sheet(`<div class="vdet">
-      <div class="vdp">${g.poster ? `<img src="${esc(g.poster)}" alt="">` : "🎬"}</div>
+      <div class="vdp ${caseFor(g)?.cls || ""}" data-label="${esc(caseFor(g)?.label || "")}">${g.poster ? `<img src="${esc(g.poster)}" alt="">` : "🎬"}</div>
       <div class="vdi"><h2 style="margin:0">${esc(g.title)} ${g.year ? `<span class="muted">(${esc(g.year)})</span>` : ""}</h2>
         <div class="muted" style="font-size:13.5px;margin-top:4px">${[g.kind === "serie" ? "Série" : "Film", p?.duration && `${p.duration} min`, p?.seasons && `${p.seasons} saison${p.seasons > 1 ? "s" : ""}`, (g.genres || []).join(", "), p?.rating && `★ ${(+p.rating).toFixed(1)}`, p?.content_rating].filter(Boolean).map(esc).join(" · ")}</div>
         <div class="vbs" style="margin-top:8px">${badges(g)}</div></div></div>

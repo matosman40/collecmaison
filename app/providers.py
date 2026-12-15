@@ -1141,15 +1141,41 @@ async def diagnostic():
     return out
 
 
+async def itunes_movies(c, q):
+    """Plusieurs films de l'iTunes Store pour une recherche (choix de la bonne fiche)."""
+    out = []
+    for media, ent in (("movie", "movie"), ("tvShow", "tvSeason")):
+        try:
+            r = await c.get("https://itunes.apple.com/search", params={"term": q, "country": "fr", "lang": "fr_fr", "media": media, "entity": ent, "limit": 8}, timeout=12)
+            for x in r.json().get("results") or []:
+                out.append({"title": x.get("trackName") or x.get("collectionName") or "", "subtitle": x.get("artistName", ""), "year": (x.get("releaseDate") or "")[:4],
+                            "cover_url": (x.get("artworkUrl100") or "").replace("100x100bb", "600x900bb"), "category": "film", "source": "itunes",
+                            "extra": {"summary": x.get("longDescription") or x.get("description") or "", "genres": x.get("primaryGenreName", "")}})
+        except Exception:
+            pass
+    return out
+
+
+async def objects_by_text(c, q):
+    """Objets, jeux, jouets… : annonces eBay (titre + photo), si la clé eBay est renseignée."""
+    out = []
+    for it in (await ebay_search(c, q=q, limit=12))[:12]:
+        t = clean_title(it.get("title", ""))
+        out.append({"title": t, "cover_url": ((it.get("image") or {}).get("imageUrl") or ""), "category": guess_category(t) or "autre", "source": "ebay"})
+    return out
+
+
 async def search_text(q: str, category: str = ""):
     async with client() as c:
         tasks = []
-        if category in ("", "livre", "manga", "bd", "livre_enfant", "livre_bebe"):
+        if category in ("", "livre", "manga", "bd", "livre_enfant", "livre_bebe", "magazine"):
             tasks.append(books_by_text(c, q))
         if category in ("", "cd", "vinyle"):
             tasks.append(music_by_text(c, q))
         if category in ("", "film"):
-            tasks.append(films_by_text(c, q))
+            tasks.append(films_by_text(c, q) if cfg("TMDB_API_KEY") else itunes_movies(c, q))
+        if category not in ("", "livre", "manga", "bd", "livre_enfant", "livre_bebe", "magazine", "cd", "vinyle", "film"):
+            tasks.append(objects_by_text(c, q))
         results = await asyncio.gather(*tasks)
     out = []
     for lst in results:

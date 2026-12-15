@@ -217,7 +217,7 @@ manga = next(s for s in sh["shelves"] if s["id"] == "manga")
 g = manga["groups"][0]
 ok(g.get("komga", {}).get("id") == "S1" and g["count"] == 2, "série papier rattachée à Komga")
 grp = c.get("/api/biblio/group", params={"category": "manga", "key": g["key"]}).json()
-ok([t["number"] for t in grp["tomes"]] == ["1", "2", "3"] and grp["physical_count"] == 2 and grp["komga_count"] == 3, "tomes papier + numériques")
+ok([t["number"] for t in grp["tomes"]] == ["1", "2", "3"] and grp["physical_count"] == 2 and grp["komga_count"] == 3 and grp["komga_kind"] == "volumes", "tomes papier + numériques")
 
 # liseuse
 b = c.get("/api/komga/books/B2").json()
@@ -329,5 +329,17 @@ for _ in range(50):
 ok(not c.get("/api/covers/status").json()["running"], "recherche des jaquettes terminée")
 w = c.post("/api/series/wishlist", json={"title": "Bleach", "category": "manga", "volumes": ["1", "4"]}).json()
 ok(w["created"] == 2, "tomes manquants mis en envies")
+
+# ---- Komga en chapitres : jamais mélangés aux tomes papier
+from app import main as _m  # noqa: E402
+ch = [{"id": f"C{i}", "number": str(i), "number_sort": i, "title": f"Chapitre {i}", "pages": 18, "completed": i < 10, "page": 0} for i in range(1, 300)]
+tm = _m._tome_map([{"id": 1, "title": "One Piece — Tome 3", "volume": "3", "category": "manga", "status": "owned", "extra": {"series": "One Piece"}},
+                   {"id": 2, "title": "One Piece — Tome 5", "volume": "5", "category": "manga", "status": "wishlist", "extra": {}}], {"title": "One Piece"}, ch)
+ok(tm["komga_kind"] == "chapters" and len(tm["chapters"]) == 299 and tm["missing_physical"] == ["1", "2"] and tm["physical_count"] == 1, "chapitres Komga séparés des tomes papier")
+ok(tm["wished"] == [5], "tome en envie distingué d'un tome possédé")
+# ---- corriger une fiche
+it = c.post("/api/items", json={"category": "film", "title": "Interstelar", "auto_estimate": False}).json()
+fx = c.post(f"/api/items/{it['id']}/reidentify", json={"item": {"title": "Interstellar", "year": "2014", "subtitle": "Christopher Nolan", "category": "film", "cover_url": "https://x/i.jpg"}}).json()
+ok(fx["title"] == "Interstellar" and fx["year"] == "2014" and fx["subtitle"] == "Christopher Nolan", "fiche corrigée à partir d'un résultat de recherche")
 
 print("\nTout est bon.")

@@ -5,7 +5,7 @@ import re
 import xml.etree.ElementTree as ET
 
 from .config import get as cfg
-from .providers import client, clean_title, manga_info, series_name, _sudoc, isbn_variants
+from .providers import client, clean_title, gbooks, manga_info, series_name, _sudoc, isbn_variants
 
 
 def _strip(t):
@@ -18,7 +18,7 @@ async def _books(c, it):
     isbn = re.sub(r"[^\dX]", "", (it.get("barcode") or "").upper())
     q = f"isbn:{isbn}" if len(isbn) in (10, 13) else f"intitle:{clean_title(it.get('title', ''))}" + (f"+inauthor:{it['subtitle']}" if it.get("subtitle") else "")
     try:
-        r = await c.get("https://www.googleapis.com/books/v1/volumes", params={"q": q, "maxResults": 1})
+        r = await gbooks(c, {"q": q, "maxResults": 1})
         items = r.json().get("items") or []
         if items:
             v = items[0]["volumeInfo"]

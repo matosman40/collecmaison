@@ -137,15 +137,23 @@ async def _ol_search(c, isbns):
     return None
 
 
+async def gbooks(c, params, **kw):
+    """Appel Google Books avec la clé des Réglages ; si la clé est refusée (mal copiée, API non activée),
+    on réessaie sans clé pour ne pas perdre la source."""
+    key = cfg("GOOGLE_BOOKS_API_KEY").strip() if cfg("GOOGLE_BOOKS_API_KEY") else ""
+    url = "https://www.googleapis.com/books/v1/volumes"
+    if key:
+        r = await c.get(url, params={**params, "key": key}, **kw)
+        if r.status_code not in (400, 401, 403):
+            return r
+    return await c.get(url, params=params, **kw)
+
+
 async def _google(c, isbns):
-    key = cfg("GOOGLE_BOOKS_API_KEY")
     for i in isbns:
         if not i:
             continue
-        params = {"q": f"isbn:{i}"}
-        if key:
-            params["key"] = key
-        r = await c.get("https://www.googleapis.com/books/v1/volumes", params=params)
+        r = await gbooks(c, {"q": f"isbn:{i}"})
         items = r.json().get("items") or []
         if items:
             v = items[0]["volumeInfo"]
@@ -433,7 +441,7 @@ async def books_by_isbn(c, isbn):
 async def books_by_text(c, q):
     out = []
     try:
-        r = await c.get("https://www.googleapis.com/books/v1/volumes", params={"q": q, "maxResults": 12, "langRestrict": "fr"})
+        r = await gbooks(c, {"q": q, "maxResults": 12, "langRestrict": "fr"})
         for it in r.json().get("items") or []:
             v = it["volumeInfo"]
             ids = {i["type"]: i["identifier"] for i in v.get("industryIdentifiers", [])}
@@ -982,7 +990,7 @@ async def identify_barcode(code: str):
 async def diagnostic():
     tests = [
         ("Open Library", "GET", "https://openlibrary.org/api/books", {"bibkeys": "ISBN:9782070422647", "format": "json", "jscmd": "data"}, {}, lambda r: "ISBN:9782070422647" in r.text),
-        ("Google Books", "GET", "https://www.googleapis.com/books/v1/volumes", {"q": "isbn:9782070422647", **({"key": cfg("GOOGLE_BOOKS_API_KEY")} if cfg("GOOGLE_BOOKS_API_KEY") else {})}, {}, lambda r: '"items"' in r.text),
+        ("Google Books" + (" (avec ta clé)" if cfg("GOOGLE_BOOKS_API_KEY") else " (sans clé)"), "GET", "https://www.googleapis.com/books/v1/volumes", {"q": "isbn:9782070422647", **({"key": cfg("GOOGLE_BOOKS_API_KEY").strip()} if cfg("GOOGLE_BOOKS_API_KEY") else {})}, {}, lambda r: '"items"' in r.text),
         ("BnF", "GET", "https://catalogue.bnf.fr/api/SRU", {"version": "1.2", "operation": "searchRetrieve", "query": 'bib.isbn all "9782070422647"', "recordSchema": "dublincore", "maximumRecords": "1"}, {"Accept": "application/xml"}, lambda r: "dc:title" in r.text),
         ("SUDOC (bibliothèques FR)", "GET", "https://www.sudoc.fr/services/isbn2ppn/9782723448505&format=text/json", {}, {}, lambda r: "ppn" in r.text),
         ("Inventaire.io", "GET", "https://inventaire.io/api/entities/by-uris", {"uris": "isbn:9782723448505"}, {}, lambda r: '"entities"' in r.text),
@@ -1009,6 +1017,16 @@ async def diagnostic():
         try:
             r = (await c.post(url, json=params, headers=hdr, timeout=15)) if method == "POST" else await c.request(method, url, params=params, headers=hdr, timeout=15)
             ok = r.status_code < 400 and check(r)
+            if not ok and "googleapis" in url and r.status_code in (400, 403):
+                msg = ""
+                try:
+                    msg = (r.json().get("error") or {}).get("message", "")
+                except Exception:
+                    pass
+                why = ("clé invalide : recopie-la sans espace" if "not valid" in msg.lower() or r.status_code == 400 else
+                       "l'API Books n'est pas activée pour cette clé (ou clé limitée à une autre API)" if "disabled" in msg.lower() or "not been used" in msg.lower() or "blocked" in msg.lower() else
+                       "accès refusé par Google")
+                return {"name": name, "ok": False, "status": r.status_code, "ms": int((_t.time() - t0) * 1000), "detail": why}
             return {"name": name, "ok": ok, "status": r.status_code, "ms": int((_t.time() - t0) * 1000),
                     "detail": "OK" if ok else (f"HTTP {r.status_code}" + (" (quota / trop de requêtes)" if r.status_code == 429 else " (accès refusé)" if r.status_code in (401, 403) else "") if r.status_code >= 400 else "répond, mais résultat inattendu")}
         except Exception as e:

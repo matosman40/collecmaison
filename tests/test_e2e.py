@@ -26,6 +26,8 @@ CALLS = []
 def handler(req: httpx.Request):
     u = str(req.url)
     CALLS.append((req.method, u))
+    if "googleapis.com/books" in u and "key=MAUVAISE" in u:
+        return httpx.Response(400, json={"error": {"code": 400, "message": "API key not valid. Please pass a valid API key."}})
     if "openlibrary.org/api/books" in u:
         return httpx.Response(200, json={"ISBN:9782723489891": {"title": "One Piece 1", "authors": [{"name": "Eiichiro Oda"}],
                                                                  "publishers": [{"name": "Glénat"}], "publish_date": "2000"}})
@@ -151,6 +153,15 @@ ok(r["diag"].get("SUDOC") == "trouvé", "SUDOC dans le diagnostic")
 # ISBN inconnu partout : on garde l'éditeur probable
 r = c.get("/api/lookup/barcode/9782723400008").json()
 ok(r["item"]["publisher"] == "Glénat" and r["item"]["category"] == "manga", "ISBN peu connu : éditeur deviné par le préfixe, classé en livre/manga")
+
+# clé Google Books mal copiée : on le signale et la source marche quand même (sans clé)
+c.put("/api/settings", json={"values": {"GOOGLE_BOOKS_API_KEY": " MAUVAISE "}})
+r = c.get("/api/lookup/barcode/9782723489891").json()
+ok(r["found"] and r["diag"].get("Google Books") == "trouvé", "clé refusée : Google Books interrogé sans clé")
+d = {x["name"]: x for x in c.get("/api/diagnostic").json()["results"]} if isinstance(c.get("/api/diagnostic").json(), dict) else {x["name"]: x for x in c.get("/api/diagnostic").json()}
+g = d.get("Google Books (avec ta clé)")
+ok(g and not g["ok"] and "clé invalide" in g["detail"], "diagnostic : « clé invalide »")
+c.put("/api/settings", json={"values": {"GOOGLE_BOOKS_API_KEY": ""}})
 
 # objet quelconque : une bougie, reconnue par la recherche web et la fiche du magasin
 r = c.get("/api/lookup/barcode/3760099990017").json()

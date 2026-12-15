@@ -23,7 +23,7 @@ from . import cards, catalog, config, db, enrich, komga, providers, tunnel
 from .config import get as cfg
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
-VERSION = "2.11.0"
+VERSION = "2.11.1"
 BUILD = os.environ.get("BUILD_SHA", "")[:7]
 BUILD_DATE = os.environ.get("BUILD_DATE", "")  # ex : 2026-12-15T13:20 (heure de Paris), posé par GitHub Actions
 
@@ -788,7 +788,7 @@ def _physical_groups(rows):
         if not g["cover"] and cover:
             g["cover"] = cover
         if g["count"] > 1 and it["category"] in BOOKISH:  # titre de série sans le numéro
-            g["title"] = re.sub(r"(?i)\s*[-–:,]?\s*(tome|t\.|vol\.?|volume)?\s*\d+\s*$", "", g["title"]).strip() or g["title"]
+            g["title"] = providers.series_name(g["title"]) or re.sub(r"(?i)\s*[-–—:,]?\s*(tome|t\.|vol\.?|volume)?\s*\d+\s*$", "", g["title"]).strip(" -–—:,") or g["title"]
     return shelves
 
 
@@ -897,7 +897,7 @@ def _tome_map(items, kseries, kbooks):
         missing = [str(int(n)) for n in range(1, int(max(nums)) + 1) if float(n) not in have_phys]
     first = items[0] if items else {}
     return {
-        "title": (kseries or {}).get("title") or (re.sub(r"(?i)\s*[-–:,]?\s*(tome|t\.|vol\.?|volume)?\s*\d+\s*$", "", first.get("title", "")).strip() or first.get("title", "")),
+        "title": (kseries or {}).get("title") or providers.series_name(first.get("title", "")) or first.get("title", ""),
         "category": first.get("category", "manga"), "authors": (kseries or {}).get("authors") or first.get("subtitle", ""),
         "publisher": first.get("publisher", "") or (kseries or {}).get("publisher", ""), "summary": (kseries or {}).get("summary", ""),
         "komga": kseries, "tomes": lst, "missing_physical": missing,

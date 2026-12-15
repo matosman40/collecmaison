@@ -172,11 +172,15 @@ async def _bnf(c, isbns):
     for i in isbns:
         if not i:
             continue
-        r = await c.get("https://catalogue.bnf.fr/api/SRU", params={"version": "1.2", "operation": "searchRetrieve",
-                        "query": f'bib.isbn all "{i}"', "recordSchema": "dublincore", "maximumRecords": "1"}, timeout=15,
-                        headers={"Accept": "application/xml"})
-        x = r.text
-        title = re.search(r"<dc:title>(.*?)</dc:title>", x, re.S)
+        title, x = None, ""
+        for q in (f'bib.isbn adj "{i}"', f'bib.anywhere all "{i}"'):
+            r = await c.get("https://catalogue.bnf.fr/api/SRU", params={"version": "1.2", "operation": "searchRetrieve",
+                            "query": q, "recordSchema": "dublincore", "maximumRecords": "1"}, timeout=15,
+                            headers={"Accept": "application/xml"})
+            x = r.text
+            title = re.search(r"<dc:title>(.*?)</dc:title>", x, re.S)
+            if title:
+                break
         if not title:
             continue
         get = lambda tag: [html.unescape(m.strip()) for m in re.findall(rf"<dc:{tag}>(.*?)</dc:{tag}>", x, re.S)]
@@ -1003,14 +1007,14 @@ async def diagnostic():
     tests = [
         ("Open Library", "GET", "https://openlibrary.org/api/books", {"bibkeys": "ISBN:9782070422647", "format": "json", "jscmd": "data"}, {}, lambda r: "ISBN:9782070422647" in r.text),
         ("Google Books" + (" (avec ta clé)" if cfg("GOOGLE_BOOKS_API_KEY") else " (sans clé)"), "GET", "https://www.googleapis.com/books/v1/volumes", {"q": "isbn:9782070422647", **({"key": cfg("GOOGLE_BOOKS_API_KEY").strip()} if cfg("GOOGLE_BOOKS_API_KEY") else {})}, {}, lambda r: '"items"' in r.text),
-        ("BnF", "GET", "https://catalogue.bnf.fr/api/SRU", {"version": "1.2", "operation": "searchRetrieve", "query": 'bib.isbn all "9782070422647"', "recordSchema": "dublincore", "maximumRecords": "1"}, {"Accept": "application/xml"}, lambda r: "dc:title" in r.text),
+        ("BnF", "GET", "https://catalogue.bnf.fr/api/SRU", {"version": "1.2", "operation": "searchRetrieve", "query": 'bib.isbn adj "207042264X"', "recordSchema": "dublincore", "maximumRecords": "1"}, {"Accept": "application/xml"}, lambda r: "dc:title" in r.text),
         ("SUDOC (bibliothèques FR)", "GET", "https://www.sudoc.fr/services/isbn2ppn/9782723448505&format=text/json", {}, {}, lambda r: "ppn" in r.text),
         ("Inventaire.io", "GET", "https://inventaire.io/api/entities/by-uris", {"uris": "isbn:9782723448505"}, {}, lambda r: '"entities"' in r.text),
         ("AniList (mangas)", "POST", "https://graphql.anilist.co", {"query": "{Media(search:\"bleach\",type:MANGA){id}}"}, {}, lambda r: '"Media"' in r.text),
         ("MangaDex", "GET", "https://api.mangadex.org/manga", {"title": "bleach", "limit": 1}, {}, lambda r: '"data"' in r.text),
         ("MusicBrainz", "GET", "https://musicbrainz.org/ws/2/release/", {"query": "barcode:724384960650", "fmt": "json"}, {}, lambda r: '"releases"' in r.text and '"count":0' not in r.text),
         ("UPCitemdb", "GET", "https://api.upcitemdb.com/prod/trial/lookup", {"upc": "045496590420"}, {}, lambda r: '"items"' in r.text and '"items":[]' not in r.text),
-        ("Open Products Facts", "GET", "https://world.openproductsfacts.org/api/v2/product/3017620422003.json", {}, {}, lambda r: r.status_code < 500),
+        ("Open Products Facts", "GET", "https://world.openproductsfacts.org/api/v2/product/3017620422003.json", {}, {}, lambda r: '"status"' in r.text),
         ("DuckDuckGo", "GET", "https://html.duckduckgo.com/html/", {"q": "9782070422647"}, {"User-Agent": BROWSER_UA}, lambda r: "result__a" in r.text),
         ("Bing", "GET", "https://www.bing.com/search", {"q": "9782070422647", "setlang": "fr"}, {"User-Agent": BROWSER_UA, "Cookie": "BCP=AD=1&AL=1&SM=1"}, lambda r: 'class="b_algo"' in r.text),
         ("Mojeek", "GET", "https://www.mojeek.com/search", {"q": "9782070422647"}, {"User-Agent": BROWSER_UA}, lambda r: 'class="title"' in r.text),
@@ -1034,7 +1038,10 @@ async def diagnostic():
         t0 = _t.time()
         try:
             r = (await c.post(url, json=params, headers=hdr, timeout=15)) if method == "POST" else await c.request(method, url, params=params, headers=hdr, timeout=15)
-            ok = r.status_code < 400 and check(r)
+            ok = (r.status_code < 400 or (r.status_code == 404 and "openproductsfacts" in url)) and check(r)  # 404 = produit inconnu : la base répond
+            if not ok and r.status_code >= 500:
+                return {"name": name, "ok": False, "status": r.status_code, "ms": int((_t.time() - t0) * 1000), "transient": True,
+                        "detail": f"panne passagère chez eux (HTTP {r.status_code}) : les autres sources prennent le relais"}
             if not ok and "googleapis" in url and r.status_code in (400, 403):
                 msg = ""
                 try:
@@ -1075,8 +1082,15 @@ async def diagnostic():
                         "detail": f"OK · {n} bibliothèque{'s' if n > 1 else ''}" if st.get("ok") else (st.get("error") or "ne répond pas")})
         except Exception as e:
             out.append({"name": name, "ok": False, "status": 0, "ms": 0, "detail": f"erreur ({type(e).__name__})"})
-    for o in out:  # les clés non renseignées ne sont pas des pannes
-        o["optional"] = o["detail"].startswith(("pas de clé", "non configuré"))
+    # moteurs de recherche web : ils bloquent parfois les serveurs (anti-robot) ; un seul qui marche suffit
+    engines = ("DuckDuckGo", "Bing", "Mojeek", "Yahoo")
+    web_ok = any(o["ok"] for o in out if o["name"] in engines)
+    for o in out:
+        if o["name"] in engines and not o["ok"] and web_ok:
+            o["detail"] = "bloqué pour l'instant (anti-robot) : les autres moteurs prennent le relais"
+            o["optional"] = True
+    for o in out:  # les clés non renseignées et les pannes passagères ne bloquent rien
+        o["optional"] = o.get("optional") or o.get("transient") or o["detail"].startswith(("pas de clé", "non configuré"))
     return out
 
 

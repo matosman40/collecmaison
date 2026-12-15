@@ -568,3 +568,15 @@ body.reading main { padding: 0; max-width: none; }
 .reader .pmini .pmv { position: absolute; border: 2px solid var(--gold2); border-radius: 3px; background: rgba(232,185,95,.18); box-shadow: 0 0 0 999px rgba(0,0,0,.35); pointer-events: none; }
 @media (min-width: 760px) { .reader .pmini { width: 150px; left: 14px; right: auto; bottom: 90px; } }
 @media (orientation: landscape) and (max-height: 500px) { .reader .pmini { width: 70px; bottom: 60px; } }
+
+/* étagères qui se remplissent sur plusieurs rangées */
+.shelf-row.wrap { overflow: visible; scroll-snap-type: none; padding: 20px 20px 0; }
+.shelf-row.wrap + .wood { margin-bottom: 8px; }
+@media (min-width: 860px) { .shelf-row.wrap .book { width: 130px; } }
+/* rangées horizontales (accueil Komga…) : flèches et glisser à la souris */
+.hscroll-wrap { position: relative; }
+.hs-btn { position: absolute; top: 50%; z-index: 6; width: 40px; height: 64px; margin-top: -40px; border: 0; border-radius: 12px; cursor: pointer;
+  background: rgba(20,16,12,.82); color: var(--gold2); font-size: 26px; display: none; align-items: center; justify-content: center; box-shadow: 0 6px 18px rgba(0,0,0,.5); }
+.hs-btn.l { left: 2px; } .hs-btn.r { right: 2px; }
+@media (hover: hover) { .hscroll-wrap:hover .hs-btn.on { display: flex; } }
+.shelf-row.dragging { cursor: grabbing; scroll-snap-type: none; } .shelf-row.dragging * { pointer-events: none; }

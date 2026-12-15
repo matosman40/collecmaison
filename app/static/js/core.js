@@ -233,3 +233,25 @@ export async function openPhoneSheet() {
   $("#pa", sh).innerHTML = await phoneAccessHTML();
   bindCopy(sh);
 }
+
+
+// ------------------------------------------------------------ rangées horizontales : flèches + glisser à la souris
+function enhanceRow(row) {
+  if (row.dataset.hs || row.classList.contains("wrap")) return;
+  row.dataset.hs = "1";
+  const box = row.parentElement;
+  box.classList.add("hscroll-wrap");
+  const mk = (cls, txt, dir) => { const b = document.createElement("button"); b.className = `hs-btn ${cls}`; b.type = "button"; b.textContent = txt;
+    b.onclick = (e) => { e.stopPropagation(); row.scrollBy({ left: dir * row.clientWidth * 0.8, behavior: "smooth" }); }; box.append(b); return b; };
+  const L = mk("l", "‹", -1), R = mk("r", "›", 1);
+  const upd = () => { L.classList.toggle("on", row.scrollLeft > 4); R.classList.toggle("on", row.scrollLeft + row.clientWidth < row.scrollWidth - 4);
+    const t = row.offsetTop + row.offsetHeight / 2; L.style.top = R.style.top = `${t}px`; };
+  row.addEventListener("scroll", upd, { passive: true }); setTimeout(upd, 200); addEventListener("resize", upd);
+  let sx = 0, sl = 0, moved = false, down = false;
+  row.addEventListener("pointerdown", (e) => { if (e.pointerType !== "mouse" || e.button) return; down = true; moved = false; sx = e.clientX; sl = row.scrollLeft; });
+  addEventListener("pointermove", (e) => { if (!down) return; const dx = e.clientX - sx; if (Math.abs(dx) > 6) { moved = true; row.classList.add("dragging"); } if (moved) row.scrollLeft = sl - dx; });
+  addEventListener("pointerup", () => { if (!down) return; down = false; setTimeout(() => row.classList.remove("dragging"), 0); });
+  row.addEventListener("click", (e) => { if (moved) { e.stopPropagation(); e.preventDefault(); moved = false; } }, true);
+}
+const _hsObs = new MutationObserver(() => { clearTimeout(_hsObs.t); _hsObs.t = setTimeout(() => document.querySelectorAll(".shelf-row, .chips").forEach((r) => r.classList.contains("chips") ? null : enhanceRow(r)), 120); });
+if (typeof document !== "undefined") _hsObs.observe(document.documentElement, { childList: true, subtree: true });

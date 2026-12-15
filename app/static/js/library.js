@@ -151,9 +151,15 @@ function draw() {
   if (L.mode === "gallery") {
     body.innerHTML = `<div class="gallery">${visible.map((s) => `<div class="gal-sec">${s.icon} ${esc(s.label)} <span>${s.groups.length}</span></div>${s.groups.map((g, i) => bookHTML(g, i)).join("")}`).join("")}</div>`;
   } else {
+    // vraie bibliothèque : les livres remplissent plusieurs étagères au lieu d'une seule rangée qui déborde
+    const W = body.clientWidth || innerWidth - 32, bw = innerWidth >= 860 ? 130 : 112, gap = 18;
+    const per = Math.max(2, Math.floor((W - 40 + gap) / (bw + gap)));
+    const rows = (arr) => { const out = []; for (let i = 0; i < arr.length; i += per) out.push(arr.slice(i, i + per)); return out; };
     body.innerHTML = visible.map((s) => `<section class="shelf"><div class="shelf-head"><h2><span class="ic">${s.icon}</span>${esc(s.label)}</h2>
       <span class="meta">${s.groups.length} · ${eur(s.groups.reduce((v, g) => v + (g.value || 0), 0), true)}</span></div>
-      <div class="shelf-row">${s.groups.map((g, i) => bookHTML(g, i)).join("")}</div><div class="wood"></div></section>`).join("");
+      ${rows(s.groups).map((r, ri) => `<div class="shelf-row wrap">${r.map((g, i) => bookHTML(g, ri * per + i)).join("")}</div><div class="wood"></div>`).join("")}</section>`).join("");
+    clearTimeout(draw.rz);
+    if (!draw.rzOn) { draw.rzOn = true; addEventListener("resize", () => { clearTimeout(draw.rz); draw.rz = setTimeout(() => { if ($(".shelf-row.wrap")) draw(); }, 300); }); }
   }
   const flat = visible.flatMap((s) => s.groups);
   body.onclick = (e) => { const b = e.target.closest(".book"); if (!b) return; pickBook(b, flat.find((g) => g.key === b.dataset.key && g.category === b.dataset.cat)); };

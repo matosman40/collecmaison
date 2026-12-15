@@ -106,7 +106,7 @@ export function coverSrc(it) {
 }
 export function subtitleFor(it) {
   if (it.category === "carte") return [it.set_name, it.number && `n° ${it.number}`].filter(Boolean).join(" · ");
-  return [it.subtitle, it.volume && `T.${it.volume}`, it.platform, it.year].filter(Boolean).join(" · ");
+  return [it.subtitle, it.volume && volLabel(it.title, it.volume).trim(), it.platform, it.year].filter(Boolean).join(" · ");
 }
 export function searchQueryFor(it) {
   if (it.category === "carte") return `${it.title || ""} ${String(it.number || "").split("/")[0]}`.trim();
@@ -184,8 +184,19 @@ export function chartSVG(values, h = 90) {
     <polygon points="0,${h} ${line} ${w},${h}" fill="url(#${id})"/><polyline points="${line}" fill="none" stroke="#f7d48d" stroke-width="2.2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>
     <circle cx="${pts[pts.length - 1][0]}" cy="${pts[pts.length - 1][1]}" r="3.5" fill="#f7d48d"/></svg>`;
 }
-export function imgOr(src, title, cls = "") {
-  return src ? `<img src="${esc(src)}" alt="" loading="lazy" class="${cls}" onerror="this.outerHTML='<div class=&quot;fake&quot;>'+this.dataset.t+'</div>'" data-t="${esc(title)}">` : `<div class="fake">${esc(title)}</div>`;
+// « T.3 » seulement si le titre ne porte pas déjà le numéro
+export const volLabel = (title, vol) => (vol && !new RegExp(`(tome|t\\.|vol\\.?)\\s*0*${String(vol).replace(".", "\\.")}\\b`, "i").test(title || "") ? ` T.${vol}` : "");
+// couverture de remplacement : une vraie maquette de livre, couleur tirée du titre (toujours la même pour un titre)
+export function fakeCover(title, sub = "") {
+  let h = 0; for (const ch of String(title || "")) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  const hue = h % 360, sat = 28 + (h >> 8) % 30, l = 20 + (h >> 4) % 12;
+  const t = String(title || "").replace(/\s*[—–-]\s*(tome|t\.)\s*(\d+).*$/i, "");
+  const num = (String(title || "").match(/(?:tome|t\.)\s*(\d+)/i) || [])[1];
+  return `<div class="fake" style="--h:${hue};--s:${sat}%;--l:${l}%"><span class="fk-t">${esc(t)}</span>${num ? `<span class="fk-n">${esc(num)}</span>` : ""}${sub ? `<span class="fk-a">${esc(sub)}</span>` : ""}</div>`;
+}
+window.__fakeCover = fakeCover;
+export function imgOr(src, title, cls = "", sub = "") {
+  return src ? `<img src="${esc(src)}" alt="" loading="lazy" class="${cls}" onerror="this.outerHTML=window.__fakeCover(this.dataset.t, this.dataset.s)" data-t="${esc(title)}" data-s="${esc(sub)}">` : fakeCover(title, sub);
 }
 // ombre portée animée au survol d'une couverture (effet 3D)
 export function tilt(el) {
@@ -267,4 +278,24 @@ export function caseOf(platform) {
   if (/dvd/i.test(p)) return { cls: `case case-dvd${/coffret/i.test(p) ? " case-box" : ""}`, label: "DVD" };
   if (/vhs/i.test(p)) return { cls: "case case-vhs", label: "VHS" };
   return null;
+}
+
+
+// ------------------------------------------------------------ chiffres clés animés (0 -> valeur), une fois par affichage
+export function countUp(root = document) {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  root.querySelectorAll(".big-value .big, .value-card .big, .sx-stat b, .kpi .v, .stat .v").forEach((el) => {
+    if (el.dataset.cu) return;
+    const txt = el.textContent.trim();
+    const m = txt.match(/^([^\d-]*)(-?[\d\u202f\u00a0 .]*\d(?:,\d+)?)(.*)$/);
+    if (!m) return;
+    const raw = m[2].replace(/[\u202f\u00a0 .]/g, "").replace(",", ".");
+    const target = parseFloat(raw); if (!isFinite(target) || target === 0) return;
+    const dec = (m[2].split(",")[1] || "").length, fmt = new Intl.NumberFormat("fr-FR", { minimumFractionDigits: dec, maximumFractionDigits: dec });
+    el.dataset.cu = "1";
+    const t0 = performance.now(), dur = 900;
+    const step = (t) => { const k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+      el.textContent = `${m[1]}${fmt.format(target * e)}${m[3]}`; if (k < 1) requestAnimationFrame(step); else el.textContent = txt; };
+    requestAnimationFrame(step);
+  });
 }

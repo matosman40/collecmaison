@@ -1,7 +1,7 @@
 // Bibliothèque : étagères, galerie, tableau — papier, mixte ou numérique (Komga)
 import { $, $$, S, api, esc, eur, toast, sheet, closeSheet, ic, cat, condShort, condClass, condLabel, coverSrc, statusLabel, complLabel,
   shapeFor, imgOr, allConds, debounce, trioHTML, view } from "./core.js";
-import { caseOf } from "./core.js";
+import { caseOf, volLabel } from "./core.js";
 import { fixSheet } from "./item.js";
 import { renderKomgaHome } from "./reading.js";
 import { spineHTML, tintSpines } from "./spines.js";
@@ -154,8 +154,8 @@ function draw() {
     body.innerHTML = `<div class="gallery">${visible.map((s) => `<div class="gal-sec">${s.icon} ${esc(s.label)} <span>${s.groups.length}</span></div>${s.groups.map((g, i) => bookHTML(g, i)).join("")}`).join("")}</div>`;
   } else {
     // vraie bibliothèque : les livres remplissent plusieurs étagères au lieu d'une seule rangée qui déborde
-    const W = body.clientWidth || innerWidth - 32, bw = innerWidth >= 860 ? 130 : 112, gap = 18;
-    const per = Math.max(2, Math.floor((W - 40 + gap) / (bw + gap)));
+    const W = body.clientWidth || innerWidth - 32, bw = innerWidth >= 860 ? 130 : innerWidth < 520 ? 96 : 112, gap = innerWidth < 520 ? 14 : 18;
+    const per = Math.max(2, Math.floor((W - (innerWidth < 520 ? 24 : 40) + gap) / (bw + gap)));
     const rows = (arr) => { const out = []; for (let i = 0; i < arr.length; i += per) out.push(arr.slice(i, i + per)); return out; };
     body.innerHTML = visible.map((s) => `<section class="shelf"><div class="shelf-head"><h2><span class="ic">${s.icon}</span>${esc(s.label)}</h2>
       <span class="meta">${s.groups.length} · ${eur(s.groups.reduce((v, g) => v + (g.value || 0), 0), true)}</span></div>
@@ -173,14 +173,14 @@ export function bookHTML(g, i = 0) {
   if (g.digital_only) tags.push(`<span class="tag digital">💾 ${g.komga.books}</span>`);
   const chap = g.komga && g.komga.books > 150;   // Komga en chapitres (scans) : pas comparable aux tomes
   if (g.digital_only) {}
-  else if (series) tags.push(`<span class="tag paper">📖 ${g.count}${g.komga && !chap ? `/${Math.max(g.komga.books, g.count)}` : ""}</span>`);
+  else if (series) tags.push(`<span class="tag paper">📖 ${g.count}${g.total ? `/${g.total}` : g.komga && !chap ? `/${Math.max(g.komga.books, g.count)}` : ""}</span>`);
   else if (g.qty > 1) tags.push(`<span class="tag paper">×${g.qty}</span>`);
   if (g.komga && !g.digital_only) tags.push(`<span class="tag digital">💾 ${g.komga.books}${chap ? " ch." : ""}</span>`);
   const sub = g.digital_only ? "Numérique" : series ? (g.volumes?.length ? `T.${g.volumes[0]}${g.volumes.length > 1 ? ` → ${g.volumes[g.volumes.length - 1]}` : ""}` : g.subtitle) : (g.subtitle || "");
   const prog = g.komga && g.komga.books ? (g.komga.read / g.komga.books) * 100 : 0;
-  return `<div class="book ${shapeFor(g.category)}" data-key="${esc(g.key)}" data-cat="${g.category}" style="animation:rise .4s var(--ease) ${Math.min(i, 14) * 30}ms both">
+  return `<div class="book ${shapeFor(g.category)}" data-key="${esc(g.key)}" data-cat="${g.category}" style="--i:${Math.min(i, 40)};animation:rise .4s var(--ease) ${Math.min(i, 14) * 30}ms both">
     ${series && g.count > 1 ? `<div class="stack b"></div><div class="stack a"></div>` : ""}
-    <div class="bc ${g.category === "film" ? caseOf(g.platform)?.cls || "" : ""}" data-label="${g.category === "film" ? esc(caseOf(g.platform)?.label || "") : ""}">${imgOr(g.cover, g.title)}${tags.length ? `<div class="tags">${tags.join("")}</div>` : ""}${prog ? `<div class="pg"><i style="width:${prog}%"></i></div>` : ""}</div>
+    <div class="bc ${g.category === "film" ? caseOf(g.platform)?.cls || "" : ""}" data-label="${g.category === "film" ? esc(caseOf(g.platform)?.label || "") : ""}">${imgOr(g.cover, g.title, "", series ? "" : g.subtitle || "")}${tags.length ? `<div class="tags">${tags.join("")}</div>` : ""}${prog ? `<div class="pg"><i style="width:${prog}%"></i></div>` : ""}</div>
     <div class="cap">${esc(g.title)}<span>${esc(sub) || "&nbsp;"}</span></div></div>`;
 }
 
@@ -265,7 +265,7 @@ export async function pickBook(bookEl, g, opt = {}) {
       const x = it.extra || {};
       const fields = (S.meta.fields[it.category] || []).filter((f) => f.table && f.key !== "completeness").slice(0, 4);
       const meta = fields.map((f) => { const v = f.key.startsWith("x.") ? x[f.key.slice(2)] : it[f.key]; return v ? `${esc(f.label)} : <b style="color:var(--text)">${esc(v)}</b>` : ""; }).filter(Boolean).join(" · ");
-      info.innerHTML = `<h2>${esc(it.title)}${it.volume ? ` <span class="muted">T.${esc(it.volume)}</span>` : ""}</h2><div class="by">${meta || esc(cat(it.category).label)}</div>
+      info.innerHTML = `<h2>${esc(it.title)}${volLabel(it.title, it.volume) ? ` <span class="muted">${esc(volLabel(it.title, it.volume))}</span>` : ""}</h2><div class="by">${meta || esc(cat(it.category).label)}</div>
         <div class="badges">${it.condition ? `<span class="badge ${condClass(it.condition)}">${esc(condLabel(it.condition))}</span>` : ""}${it.completeness ? `<span class="badge">${esc(complLabel(it.completeness))}</span>` : ""}
         ${it.quantity > 1 ? `<span class="badge">×${it.quantity}</span>` : ""}${it.location ? `<span class="badge">📍 ${esc(it.location)}</span>` : ""}${it.status !== "owned" ? `<span class="badge sky">${esc(statusLabel(it.status))}</span>` : ""}</div>
         <div class="value-card" style="margin-bottom:14px"><div class="lbl">Valeur estimée</div><div class="big">${eur(it.estimated_value)}</div>

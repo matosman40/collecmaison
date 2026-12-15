@@ -23,7 +23,7 @@ from . import cards, catalog, config, db, enrich, komga, providers, tunnel
 from .config import get as cfg
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
-VERSION = "2.16.1"
+VERSION = "2.17.0"
 BUILD = os.environ.get("BUILD_SHA", "")[:7]
 BUILD_DATE = os.environ.get("BUILD_DATE", "")  # ex : 2026-12-15T13:20 (heure de Paris), posé par GitHub Actions
 
@@ -783,6 +783,11 @@ def _physical_groups(rows):
                            "item_id": it["id"], "condition": it.get("condition", "")}
         g["count"] += 1
         g["qty"] += it.get("quantity") or 1
+        x = it.get("extra") or {}
+        try:
+            g["total"] = max(g.get("total", 0), int(float(x.get("volumes_total") or 0)))
+        except Exception:
+            pass
         g["value"] += (it.get("estimated_value") or 0) * (it.get("quantity") or 1)
         if vol:
             g["volumes"].append(vol)

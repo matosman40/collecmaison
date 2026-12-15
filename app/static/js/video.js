@@ -13,7 +13,7 @@ export async function viewVideo() {
   const v = view();
   v.innerHTML = `<div class="page-head"><div><h1>Vidéothèque</h1><div class="sub" id="vsub">DVD, Blu-ray, Plex et achats numériques réunis</div></div>
       <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn sm" id="v-imp">☁ Importer mes achats</button><button class="btn sm" id="v-add">💿 Ajouter un DVD</button></div></div>
-    <div class="seg full side-seg" id="vside" style="margin-bottom:12px">${[["physique", "💿 Physique (DVD, Blu-ray)"], ["virtuelle", "☁ Virtuelle (Plex, achats)"], ["mix", "Tout"]].map(([k, l]) => `<button data-v="${k}" class="${side() === k ? "on" : ""}">${l}<span class="n" data-n="${k}" style="opacity:.6;margin-left:5px"></span></button>`).join("")}</div>
+    <div class="seg full side-seg" id="vside" style="margin-bottom:12px">${[["physique", "💿 Physique", " (DVD, Blu-ray)"], ["virtuelle", "☁ Virtuelle", " (Plex, achats)"], ["mix", "Tout", ""]].map(([k, l, more]) => `<button data-v="${k}" class="${side() === k ? "on" : ""}">${l}<span class="hide-m">${more}</span><span class="n" data-n="${k}" style="opacity:.6;margin-left:5px"></span></button>`).join("")}</div>
     <div class="chips ${side() === "virtuelle" ? "" : "hidden"}" id="vsrc">${[["virtuelle", "Plex + achats"], ["plex", "▶ Plex"], ["numerique", "☁ Achats en ligne"]].map(([k, l]) => `<span class="chip ${st.source === k ? "on" : ""}" data-v="${k}">${l}<span class="n" data-n="${k}"></span></span>`).join("")}</div>
     <div class="row" style="gap:8px;margin-bottom:14px;flex-wrap:wrap">
       <input class="input" id="vq" placeholder="Rechercher un film, une série…" value="${esc(st.q)}" style="flex:1;min-width:180px">

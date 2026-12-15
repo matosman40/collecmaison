@@ -1,7 +1,7 @@
 // Fiche objet + formulaire (champs adaptés à chaque type d'objet)
 import { spineHTML, tintSpines } from "./spines.js";
 import { $, $$, S, api, esc, eur, toast, sheet, closeSheet, ic, cat, condsFor, condLabel, condClass, complLabel, statusLabel, coverSrc, coefFor,
-  pickerHTML, bindPicker, chartSVG, linksHTML, quickLinks, searchQueryFor, trioHTML, shapeFor, tilt, shrink, lightbox, round2, view, caseOf } from "./core.js";
+  pickerHTML, bindPicker, chartSVG, linksHTML, quickLinks, searchQueryFor, trioHTML, shapeFor, tilt, shrink, lightbox, round2, view, caseOf, volLabel } from "./core.js";
 
 const getVal = (it, key) => (key.startsWith("x.") ? (it.extra || {})[key.slice(2)] : it[key]);
 const optLabel = (f, o) => (f.key === "completeness" ? complLabel(o) : f.key === "game" ? (S.meta.card_games.find((g) => g.id === o)?.label || o) : f.key === "finish" ? ({ "": "Normale", holo: "Holo", reverse: "Reverse", foil: "Foil" }[o] ?? o) : o);
@@ -132,7 +132,7 @@ export async function viewItem(id) {
     <div class="hero"><div class="blur" style="background-image:url('${esc(x.backdrop || src)}')"></div>
       <div class="in"><div class="cover3d"><div class="cv ${shape} ${["box", "card"].includes(shape) ? "contain" : ""} ${c === "film" ? caseOf(it.platform)?.cls || "" : ""}" data-label="${c === "film" ? esc(caseOf(it.platform)?.label || "") : ""}" id="cv">${src ? `<img src="${esc(src)}">` : cat(c).icon}<div class="shine"></div></div></div>
         <div><span class="back" onclick="history.length > 1 ? history.back() : (location.hash='#/biblio')">${ic("back", 'style="width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2"')} Retour</span><button class="btn sm fix-top" id="b-fix2" type="button">🔎 Pas le bon titre / la bonne image ? Corriger</button>
-          <h1>${esc(it.title)}${it.volume ? ` <span class="muted" style="font-weight:400">T.${esc(it.volume)}</span>` : ""}</h1>
+          <h1>${esc(it.title)}${volLabel(it.title, it.volume) ? ` <span class="muted" style="font-weight:400">${esc(volLabel(it.title, it.volume))}</span>` : ""}</h1>
           <div class="by">${esc([it.subtitle, it.platform, it.publisher, it.year].filter(Boolean).join(" · "))}</div>
           <div class="badges">${it.condition ? `<span class="badge ${condClass(it.condition)}">${esc(condLabel(it.condition))}</span>` : ""}${it.completeness ? `<span class="badge">${esc(complLabel(it.completeness))}</span>` : ""}
             ${it.quantity > 1 ? `<span class="badge">×${it.quantity}</span>` : ""}${it.grading ? `<span class="badge sky">${esc(it.grading)}</span>` : ""}${it.status !== "owned" ? `<span class="badge sky">${esc(statusLabel(it.status))}</span>` : ""}</div></div></div></div>

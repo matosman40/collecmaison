@@ -1,5 +1,5 @@
 // CollecMaison — point d'entrée et navigation
-import { $, $$, S, api, closeSheet, ic, view, esc, openPhoneSheet } from "./core.js";
+import { $, $$, S, api, closeSheet, ic, view, esc, openPhoneSheet, countUp } from "./core.js";
 import { viewLibrary, invalidateLibrary, closePick } from "./library.js";
 import { viewItem, openItemSheet } from "./item.js";
 import { viewScan, stopCamera } from "./scan.js";
@@ -27,6 +27,14 @@ function buildChrome() {
 }
 
 async function route() {
+  await routeInner();
+  // entrée de page douce + chiffres qui « montent »
+  const v = $("#view"); if (!v) return;
+  v.classList.remove("pg-in");
+  if (location.hash.startsWith("#/lire")) return;   // la liseuse est en plein écran : pas d'animation de page void v.offsetWidth; v.classList.add("pg-in");
+  setTimeout(() => countUp(v), 60);
+}
+async function routeInner() {
   const [, v, a, b] = (location.hash || "#/biblio").split("/");
   if (v !== "scan") await stopCamera();
   if (v !== "lire") { leaveReader(); document.body.classList.remove("reading"); }

@@ -1,7 +1,7 @@
 import { renderResult } from "./scan.js";
 import { verdictHTML, sheet as openSheet, closeSheet as shut, debounce } from "./core.js";
 // Valeur & statistiques, envies, réglages
-import { $, $$, S, api, esc, eur, toast, cat, condLabel, coverSrc, chartSVG, view, phoneAccessHTML, bindCopy } from "./core.js";
+import { $, $$, S, api, esc, eur, toast, cat, condLabel, coverSrc, chartSVG, view, phoneAccessHTML, bindCopy, volLabel } from "./core.js";
 import { bookHTML, pickBook, READING } from "./library.js";
 
 let poll;
@@ -41,12 +41,30 @@ export async function viewWishlist() {
   const v = view();
   v.innerHTML = `<div class="page-head"><div><h1>Envies</h1><div class="sub" id="ws">&nbsp;</div></div><a class="btn sm" href="#/scan">＋ Ajouter</a></div><div id="wb"><div class="spinner"></div></div>`;
   const r = await api("/api/items?status=wishlist&limit=2000&sort=title");
-  $("#ws").innerHTML = `${r.total} objet${r.total > 1 ? "s" : ""} recherché${r.total > 1 ? "s" : ""} · budget estimé <b>${eur(r.value, true)}</b>`;
-  if (!r.total) { $("#wb").innerHTML = `<div class="empty"><div class="e">✨</div><h3>Aucune envie pour l'instant</h3>Scanne un objet ou ouvre une série et choisis « Envie ».</div>`; return; }
-  const groups = r.items.map((it) => ({ key: `item-${it.id}`, category: it.category, title: it.title + (it.volume ? ` T.${it.volume}` : ""), subtitle: it.estimated_value ? eur(it.estimated_value) : it.subtitle,
-    cover: coverSrc(it), count: 1, qty: it.quantity, item_id: it.id }));
-  $("#wb").innerHTML = `<div class="gallery">${groups.map((g, i) => bookHTML(g, i)).join("")}</div>`;
-  $("#wb").onclick = (e) => { const b = e.target.closest(".book"); if (b) pickBook(b, groups.find((g) => g.key === b.dataset.key)); };
+  $("#ws").innerHTML = `${r.total} objet${r.total > 1 ? "s" : ""} recherché${r.total > 1 ? "s" : ""}${r.value ? ` · budget estimé <b>${eur(r.value, true)}</b>` : ""}`;
+  if (!r.total) { $("#wb").innerHTML = `<div class="empty"><div class="e">✨</div><h3>Aucune envie pour l'instant</h3>Scanne un objet, ou ouvre une série et choisis « Manquants en envies ».</div>`; return; }
+  // les tomes d'une même série sont regroupés : « Bleach · tomes 1, 4 »
+  const series = new Map(), singles = [];
+  for (const it of r.items) {
+    const s = (it.extra || {}).series;
+    if (s && it.volume) { if (!series.has(s)) series.set(s, []); series.get(s).push(it); } else singles.push(it);
+  }
+  const rng = (vols) => { const n = vols.map(Number).filter((x) => !isNaN(x)).sort((a, b) => a - b), out = []; let st = null, pv = null;
+    for (const x of n.concat([NaN])) { if (st !== null && x === pv + 1) { pv = x; continue; } if (st !== null) out.push(pv - st >= 2 ? `${st}–${pv}` : st === pv ? `${st}` : `${st} · ${pv}`); st = pv = x; }
+    return out.join(" · "); };
+  const card = (it) => `<div class="wl-card" data-id="${it.id}">
+      <div class="wl-cv">${coverSrc(it) ? `<img src="${esc(coverSrc(it))}" alt="" loading="lazy" onerror="this.remove()">` : ""}<span>${cat(it.category).icon}</span></div>
+      <div class="wl-tx"><b>${esc(it.title)}${esc(volLabel(it.title, it.volume))}</b><span>${esc([it.subtitle, it.publisher].filter(Boolean).join(" · ") || cat(it.category).label)}</span>
+        ${it.estimated_value ? `<em>≈ ${eur(it.estimated_value)} en occasion</em>` : ""}</div>
+      <div class="wl-act"><a class="btn sm" target="_blank" rel="noopener" href="https://www.leboncoin.fr/recherche?text=${encodeURIComponent(it.title)}">Leboncoin</a><a class="btn sm" target="_blank" rel="noopener" href="https://www.vinted.fr/catalog?search_text=${encodeURIComponent(it.title)}">Vinted</a><button class="btn sm primary wl-got">✓ Je l'ai</button></div></div>`;
+  $("#wb").innerHTML = `${series.size ? `<div class="h3">Séries à compléter</div><div class="wl-series">${[...series.entries()].map(([s, its]) => `<div class="wl-s">
+        <div class="wl-sh"><b>${esc(s)}</b><span>${its.length} tome${its.length > 1 ? "s" : ""} : ${esc(rng(its.map((i) => i.volume)))}</span></div>
+        <div class="wl-strip">${its.sort((a, b) => a.volume - b.volume).map((it) => `<button class="wl-t" data-id="${it.id}" title="${esc(it.title)}">${coverSrc(it) ? `<img src="${esc(coverSrc(it))}" alt="" loading="lazy" onerror="this.remove()">` : ""}<span>${esc(it.volume)}</span></button>`).join("")}</div></div>`).join("")}</div>` : ""}
+    ${singles.length ? `<div class="h3" style="margin-top:20px">À trouver</div><div class="wl-list">${singles.map(card).join("")}</div>` : ""}`;
+  const got = async (id) => { await api(`/api/items/${id}`, { method: "PUT", body: { status: "owned", purchase_date: new Date().toISOString().slice(0, 10) } }); toast("Bienvenue dans la collection ✓"); window.dispatchEvent(new Event("cm:changed")); viewWishlist(); };
+  $$(".wl-got").forEach((b) => (b.onclick = (e) => { e.stopPropagation(); got(b.closest(".wl-card").dataset.id); }));
+  $$(".wl-card").forEach((c) => (c.onclick = (e) => { if (!e.target.closest("a,button")) location.hash = `#/item/${c.dataset.id}`; }));
+  $$(".wl-t").forEach((t) => (t.onclick = () => (location.hash = `#/item/${t.dataset.id}`)));
 }
 
 export async function viewSettings() {

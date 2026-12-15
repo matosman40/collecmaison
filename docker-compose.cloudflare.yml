@@ -1,0 +1,30 @@
+# Variante avec un tunnel Cloudflare intégré, si tu n'as pas déjà un conteneur cloudflared.
+# 1. Cloudflare Zero Trust → Networks → Tunnels → Create a tunnel → Cloudflared → copie le jeton dans TUNNEL_TOKEN.
+# 2. Dans le tunnel → Public hostname : collec.tondomaine.fr → HTTP → collecmaison:8095
+name: collecmaison
+services:
+  collecmaison:
+    container_name: collecmaison
+    image: ghcr.io/matosman40/collecmaison:latest
+    restart: unless-stopped
+    networks: [collecmaison]
+    ports:
+      - "8095:8095"
+    environment:
+      TZ: Europe/Paris
+      APP_PASSWORD: ""       # conseillé dès que l'appli est accessible depuis Internet
+    volumes:
+      - /DATA/AppData/collecmaison:/data
+  cloudflared:
+    container_name: collecmaison-tunnel
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    networks: [collecmaison]
+    # une liste, pas une phrase : CasaOS passe une commande écrite en un bloc comme un seul argument
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ""       # colle ici le jeton du tunnel
+    depends_on: [collecmaison]
+networks:
+  collecmaison:
+    name: collecmaison

@@ -1,0 +1,145 @@
+"""Test de bout en bout, sans Internet : toutes les sources (livres, eBay, Discogs, cartes, Komga) sont simulées."""
+import os
+import sys
+import tempfile
+
+os.environ["DATA_DIR"] = tempfile.mkdtemp()
+os.environ["AUTO_REFRESH_DAYS"] = "0"
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import httpx  # noqa: E402
+
+KOMGA_SERIES = {"id": "S1", "libraryId": "L1", "name": "One Piece", "booksCount": 3, "booksReadCount": 1, "booksInProgressCount": 1,
+                "metadata": {"title": "One Piece", "summary": "Pirates", "publisher": "Glénat", "readingDirection": "RIGHT_TO_LEFT"},
+                "booksMetadata": {"authors": [{"name": "Eiichiro Oda", "role": "writer"}]}}
+
+
+def kbook(i):
+    rp = {"page": 10, "completed": i == 1} if i <= 2 else None
+    return {"id": f"B{i}", "seriesId": "S1", "seriesTitle": "One Piece", "name": f"Tome {i}", "number": i,
+            "metadata": {"title": f"Tome {i}", "number": str(i), "numberSort": i}, "readProgress": rp, "media": {"pagesCount": 20}}
+
+
+CALLS = []
+
+
+def handler(req: httpx.Request):
+    u = str(req.url)
+    CALLS.append((req.method, u))
+    if "openlibrary.org/api/books" in u:
+        return httpx.Response(200, json={"ISBN:9782723489891": {"title": "One Piece 1", "authors": [{"name": "Eiichiro Oda"}],
+                                                                 "publishers": [{"name": "Glénat"}], "publish_date": "2000"}})
+    if "googleapis.com/books" in u:
+        return httpx.Response(200, json={"items": [{"volumeInfo": {"title": "One Piece", "description": "<p>Luffy veut devenir roi des pirates.</p>",
+                                                                   "pageCount": 208, "categories": ["Comics"], "language": "fr",
+                                                                   "imageLinks": {"thumbnail": "http://img/t.jpg"}}}]})
+    if "covers.openlibrary.org" in u or "openlibrary.org/isbn" in u:
+        return httpx.Response(404)
+    if "oauth2/token" in u:
+        return httpx.Response(200, json={"access_token": "tok", "expires_in": 7200})
+    if "item_summary/search" in u:
+        return httpx.Response(200, json={"itemSummaries": [{"title": "x", "price": {"value": str(v), "currency": "EUR"}} for v in [3, 4, 5, 5, 6, 7, 30]]})
+    if "tcgdex.net/v2/fr/cards/" in u:
+        return httpx.Response(200, json={"id": "base1-4", "localId": "4", "name": "Dracaufeu", "image": "https://a/4", "rarity": "Rare",
+                                         "set": {"id": "base1", "name": "Set de Base", "cardCount": {"official": 102}},
+                                         "pricing": {"cardmarket": {"low": 150, "trend": 420, "avg30": 450}}})
+    if "tcgdex.net/v2/fr/cards" in u:
+        return httpx.Response(200, json=[{"id": "base1-4", "localId": "4", "name": "Dracaufeu", "image": "https://a/4"}])
+    # ---- Komga
+    if "komga.test" in u:
+        p = req.url.path
+        if p == "/api/v1/libraries":
+            return httpx.Response(200, json=[{"id": "L1", "name": "Mangas"}])
+        if p in ("/api/v1/series", "/api/v1/series/latest"):
+            return httpx.Response(200, json={"content": [KOMGA_SERIES], "totalElements": 1, "last": True})
+        if p == "/api/v1/series/S1":
+            return httpx.Response(200, json=KOMGA_SERIES)
+        if p == "/api/v1/series/S1/books":
+            return httpx.Response(200, json={"content": [kbook(i) for i in (1, 2, 3)], "totalElements": 3, "last": True})
+        if p == "/api/v1/books":
+            return httpx.Response(200, json={"content": [kbook(2)], "totalElements": 1, "last": True})
+        if p == "/api/v1/books/B2":
+            return httpx.Response(200, json=kbook(2))
+        if p == "/api/v1/books/B2/pages":
+            return httpx.Response(200, json=[{"number": n, "width": 800, "height": 1200} for n in range(1, 21)])
+        if p.startswith("/api/v1/books/B2/pages/"):
+            return httpx.Response(200, content=b"\xff\xd8fakejpeg", headers={"content-type": "image/jpeg"})
+        if p == "/api/v1/books/B2/next":
+            return httpx.Response(200, json=kbook(3))
+        if p == "/api/v1/books/B2/previous":
+            return httpx.Response(200, json=kbook(1))
+        if p == "/api/v1/books/B2/read-progress" and req.method == "PATCH":
+            return httpx.Response(204)
+        if p.endswith("/thumbnail"):
+            return httpx.Response(200, content=b"\xff\xd8thumb", headers={"content-type": "image/jpeg"})
+    return httpx.Response(404, json={})
+
+
+transport = httpx.MockTransport(handler)
+_orig = httpx.AsyncClient.__init__
+
+
+def _patched(self, *a, **kw):
+    kw["transport"] = transport
+    _orig(self, *a, **kw)
+
+
+httpx.AsyncClient.__init__ = _patched
+
+from fastapi.testclient import TestClient  # noqa: E402
+from app import main  # noqa: E402
+
+c = TestClient(main.app)
+ok = lambda cond, msg: (print("✓", msg) if cond else (print("✗", msg), sys.exit(1)))
+
+# réglages (eBay + Komga) depuis l'appli
+r = c.put("/api/settings", json={"values": {"EBAY_CLIENT_ID": "id", "EBAY_CLIENT_SECRET": "secret", "KOMGA_URL": "http://komga.test",
+                                            "KOMGA_API_KEY": "k"}}).json()
+ok(r["komga"]["ok"], "Komga relié depuis les réglages")
+ok(next(s for s in c.get("/api/settings").json()["settings"] if s["key"] == "EBAY_CLIENT_SECRET")["value"] == "••••••", "secrets masqués")
+
+# scan d'un manga
+r = c.get("/api/lookup/barcode/9782723489891").json()
+ok(r["found"] and r["item"]["category"] == "manga", "ISBN reconnu comme manga")
+ok(r["estimate"]["market"]["median"] == 5.0, "prix eBay médian")
+ok(r["estimate"]["resale_net"] == 4.4 and r["estimate"]["max_buy"] == 2.93, "revente nette et achat max")
+
+it = c.post("/api/items", json={**r["item"], "condition": "tres_bon", "market_value": 5, "estimated_value": 5.5, "purchase_price": 1}).json()
+full = c.get(f"/api/items/{it['id']}").json()
+ok(full["extra"].get("pages") == 208 and "Luffy" in full["extra"].get("summary", ""), "fiche enrichie (pages, résumé)")
+ok(c.put(f"/api/items/{it['id']}", json={"condition": "abime"}).json()["estimated_value"] == 2.5, "valeur recalculée selon l'état")
+for v in ("2",):
+    c.post("/api/items", json={"category": "manga", "title": "One Piece", "volume": v, "condition": "bon", "estimated_value": 4, "auto_estimate": False})
+
+# étagères et série croisée papier / Komga
+sh = c.get("/api/biblio/shelves?source=mix").json()
+manga = next(s for s in sh["shelves"] if s["id"] == "manga")
+g = manga["groups"][0]
+ok(g.get("komga", {}).get("id") == "S1" and g["count"] == 2, "série papier rattachée à Komga")
+grp = c.get("/api/biblio/group", params={"category": "manga", "key": g["key"]}).json()
+ok([t["number"] for t in grp["tomes"]] == ["1", "2", "3"] and grp["physical_count"] == 2 and grp["komga_count"] == 3, "tomes papier + numériques")
+
+# liseuse
+b = c.get("/api/komga/books/B2").json()
+ok(b["pages"] == 20 and b["next"]["id"] == "B3" and b["reading_direction"] == "RIGHT_TO_LEFT", "infos de lecture")
+ok(c.get("/api/komga/books/B2/pages/3").content.startswith(b"\xff\xd8"), "page servie par CollecMaison")
+ok(c.post("/api/komga/books/B2/progress", json={"page": 12}).json()["ok"], "progression enregistrée dans Komga")
+ok(any(m == "PATCH" and "read-progress" in u for m, u in CALLS), "PATCH read-progress envoyé")
+
+# cartes
+cd = c.get("/api/cards/pokemon/base1-4", params={"condition": "EX"}).json()
+ok(cd["estimate"]["adjusted"] == 357.0, "carte Pokémon : prix Cardmarket × état")
+
+# actions groupées, stats, export
+ids = [i["id"] for i in c.get("/api/items?limit=100").json()["items"]]
+c.post("/api/items/bulk", json={"ids": ids, "action": "update", "data": {"location": "Salon"}})
+ok(all(i["location"] == "Salon" for i in c.get("/api/items?limit=100").json()["items"]), "rangement modifié en masse")
+ok(c.get("/api/stats").json()["refs"] == 2, "statistiques")
+ok(c.get("/api/export.csv").text.startswith("﻿id;"), "export CSV")
+
+# mot de passe
+c.put("/api/settings", json={"values": {"APP_PASSWORD": "secret"}})
+anon = TestClient(main.app)
+ok(anon.get("/api/meta").status_code == 401, "appli protégée par mot de passe")
+ok(anon.post("/login", data={"password": "secret"}, follow_redirects=False).status_code == 303, "connexion")
+print("\nTout est bon.")

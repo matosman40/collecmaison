@@ -1,0 +1,39 @@
+# CollecMaison — à installer dans CasaOS : App Store → « Installer une application personnalisée » → Importer ce fichier.
+# Les clés (eBay, Discogs, Komga…) se règlent ensuite directement dans l'appli : roue dentée ⚙ → Réglages.
+name: collecmaison
+services:
+  collecmaison:
+    container_name: collecmaison
+    image: ghcr.io/matosman40/collecmaison:latest
+    restart: unless-stopped
+    ports:
+      - "8095:8095"
+    environment:
+      TZ: Europe/Paris
+      # Tout est aussi réglable dans l'appli (⚙ Réglages). Ce qui est mis ici sert de valeur par défaut.
+      APP_PASSWORD: ""
+      KOMGA_URL: ""          # ex : http://192.168.1.20:25600
+      KOMGA_API_KEY: ""
+    volumes:
+      - /DATA/AppData/collecmaison:/data
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: collecmaison
+  author: matosman40
+  developer: matosman40
+  category: Utilities
+  icon: https://raw.githubusercontent.com/matosman40/collecmaison/main/Apps/CollecMaison/icon.png
+  index: /
+  port_map: "8095"
+  scheme: http
+  title:
+    en_us: CollecMaison
+    fr_fr: CollecMaison
+  tagline:
+    en_us: Your whole collection, its value, and your Komga library
+    fr_fr: Toute ta collection, sa valeur, et ta bibliothèque Komga
+  description:
+    en_us: Books, mangas, comics, CDs, vinyls, films, video games, LEGO, board games, toys and trading cards with condition, value and resale price. Barcode scanner, bookshelves, table view and a built-in Komga reader.
+    fr_fr: Livres, mangas, BD, CD, vinyles, films, jeux vidéo, LEGO, jeux de société, jouets et cartes, avec l'état, la valeur et le prix de revente. Scanner de codes-barres, étagères, tableau et liseuse Komga intégrée.

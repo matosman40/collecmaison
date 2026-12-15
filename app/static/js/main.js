@@ -1,0 +1,49 @@
+// CollecMaison — point d'entrée et navigation
+import { $, $$, S, api, closeSheet, ic, view, esc } from "./core.js";
+import { viewLibrary, invalidateLibrary, closePick } from "./library.js";
+import { viewItem, openItemSheet } from "./item.js";
+import { viewScan, stopCamera } from "./scan.js";
+import { viewLecture, viewSerie, viewReader, leaveReader } from "./reading.js";
+import { viewStats, viewWishlist, viewSettings } from "./pages.js";
+
+const NAV = [["biblio", "library", "Bibliothèque"], ["lecture", "read", "Lecture"], ["scan", "scan", "Scanner"], ["envies", "star", "Envies"], ["stats", "chart", "Valeur"]];
+
+function buildChrome() {
+  $(".nav").innerHTML = NAV.map(([k, i, l]) => k === "scan"
+    ? `<a href="#/scan" data-v="scan" class="scan"><span class="bubble">${ic(i)}</span><span class="lb">${l}</span></a>`
+    : `<a href="#/${k}" data-v="${k}">${ic(i)}<span class="lb">${l}</span></a>`).join("");
+  $("#btn-set").innerHTML = ic("gear", 'style="width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.7"');
+  $("#btn-add").innerHTML = ic("plus", 'style="width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:2"');
+  $("#btn-add").onclick = () => openItemSheet({ category: "livre", condition: "bon" });
+}
+
+async function route() {
+  const [, v, a, b] = (location.hash || "#/biblio").split("/");
+  if (v !== "scan") await stopCamera();
+  if (v !== "lire") { leaveReader(); document.body.classList.remove("reading"); }
+  closeSheet(true); closePick();
+  const tab = { item: "biblio", serie: "biblio", kserie: "lecture", lire: "lecture" }[v] || v;
+  $$(".nav a").forEach((x) => x.classList.toggle("active", x.dataset.v === tab));
+  scrollTo(0, 0);
+  try {
+    if (v === "scan") return await viewScan();
+    if (v === "lecture") return await viewLecture();
+    if (v === "lire" && a) return await viewReader(a);
+    if (v === "envies") return await viewWishlist();
+    if (v === "stats") return await viewStats();
+    if (v === "reglages") return await viewSettings();
+    if (v === "item" && a) return await viewItem(a);
+    if (v === "serie" && a) return await viewSerie("papier", a, b || "");
+    if (v === "kserie" && a) return await viewSerie("komga", a);
+    return await viewLibrary();
+  } catch (e) { view().innerHTML = `<div class="empty"><div class="e">⚠️</div><h3>Oups</h3>${esc(e.message)}</div>`; }
+}
+
+(async function init() {
+  S.meta = await api("/api/meta");
+  buildChrome();
+  addEventListener("hashchange", route);
+  addEventListener("cm:changed", invalidateLibrary);
+  route();
+  if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("/sw.js").catch(() => {});
+})();

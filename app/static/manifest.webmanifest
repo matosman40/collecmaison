@@ -1,0 +1,15 @@
+{
+  "name": "CollecMaison",
+  "short_name": "CollecMaison",
+  "description": "Ma collection et la valeur de mes objets",
+  "start_url": "/#/collection",
+  "display": "standalone",
+  "background_color": "#0e0c0a",
+  "theme_color": "#0e0c0a",
+  "lang": "fr",
+  "icons": [
+    {"src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}
+  ],
+  "shortcuts": [{"name": "Scanner", "url": "/#/scan"}, {"name": "Cartes", "url": "/#/cartes"}]
+}

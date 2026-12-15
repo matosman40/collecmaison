@@ -1,0 +1,195 @@
+// Fiche objet + formulaire (champs adaptés à chaque type d'objet)
+import { $, $$, S, api, esc, eur, toast, sheet, closeSheet, ic, cat, condsFor, condLabel, condClass, complLabel, statusLabel, coverSrc, coefFor,
+  pickerHTML, bindPicker, chartSVG, linksHTML, quickLinks, searchQueryFor, trioHTML, shapeFor, tilt, shrink, lightbox, round2, view } from "./core.js";
+
+const getVal = (it, key) => (key.startsWith("x.") ? (it.extra || {})[key.slice(2)] : it[key]);
+const optLabel = (f, o) => (f.key === "completeness" ? complLabel(o) : f.key === "game" ? (S.meta.card_games.find((g) => g.id === o)?.label || o) : f.key === "finish" ? ({ "": "Normale", holo: "Holo", reverse: "Reverse", foil: "Foil" }[o] ?? o) : o);
+
+function fieldHTML(f, it) {
+  const v = getVal(it, f.key) ?? "";
+  const name = `name="${esc(f.key)}"`;
+  let input;
+  if (f.type === "select") input = `<select class="input" ${name}><option value="">—</option>${f.options.filter((o) => o !== "").map((o) => `<option value="${esc(o)}" ${String(v) === String(o) ? "selected" : ""}>${esc(optLabel(f, o))}</option>`).join("")}</select>`;
+  else if (f.type === "textarea") input = `<textarea class="input" ${name}>${esc(v)}</textarea>`;
+  else input = `<input class="input" ${name} value="${esc(v)}" ${f.type === "number" ? 'inputmode="decimal"' : ""}>`;
+  return `<div class="field ${f.half && f.type !== "textarea" ? "" : "full"}"><label>${esc(f.label)}</label>${input}</div>`;
+}
+
+export function itemFormHTML(it) {
+  const c = it.category || "autre";
+  const opt = (list, sel) => list.map((o) => `<option value="${o.id}" ${o.id === sel ? "selected" : ""}>${esc(o.label)}</option>`).join("");
+  const fields = S.meta.fields[c] || [];
+  return `<div class="form" id="item-form">
+    <div class="field full"><label>Type d'objet</label><select class="input" name="category">${opt(S.meta.categories.map((x) => ({ id: x.id, label: `${x.icon}  ${x.label}` })), c)}</select></div>
+    <div class="field full"><label>Titre / nom *</label><input class="input" name="title" value="${esc(it.title)}"></div>
+    ${fields.filter((f) => !["x.summary", "x.genres", "completeness"].includes(f.key)).map((f) => fieldHTML(f, it)).join("")}
+    ${c !== "carte" ? `<div class="field"><label>Code-barres / ISBN</label><input class="input" name="barcode" value="${esc(it.barcode)}" inputmode="numeric"></div>` : ""}
+    <div class="form-sec">État</div>
+    <div class="field full">${pickerHTML(condsFor(c), it.condition || (c === "carte" ? "NM" : "bon"), "cond")}</div>
+    ${fields.some((f) => f.key === "completeness") ? fieldHTML(fields.find((f) => f.key === "completeness"), it) : ""}
+    <div class="form-sec">Mon exemplaire</div>
+    <div class="field"><label>Quantité</label><input class="input" name="quantity" type="number" min="1" value="${esc(it.quantity || 1)}" inputmode="numeric"></div>
+    <div class="field"><label>Statut</label><select class="input" name="status">${opt(S.meta.statuses, it.status || "owned")}</select></div>
+    <div class="field"><label>Prix d'achat (€)</label><input class="input" name="purchase_price" value="${esc(it.purchase_price ?? "")}" inputmode="decimal"></div>
+    <div class="field"><label>Date d'achat</label><input class="input" name="purchase_date" type="date" value="${esc(it.purchase_date)}"></div>
+    <div class="field"><label>Valeur estimée (€/unité)</label><input class="input" name="estimated_value" value="${esc(it.estimated_value ?? "")}" inputmode="decimal" placeholder="automatique"></div>
+    <div class="field"><label>Rangement</label><input class="input" name="location" value="${esc(it.location)}" list="locs" placeholder="Salon, étagère 2…"><datalist id="locs"></datalist></div>
+    ${it.status === "sold" ? `<div class="field"><label>Prix de vente (€)</label><input class="input" name="sale_price" value="${esc(it.sale_price ?? "")}" inputmode="decimal"></div>` : ""}
+    <div class="form-sec">Description</div>
+    ${fields.filter((f) => ["x.genres", "x.summary"].includes(f.key)).map((f) => fieldHTML(f, it)).join("")}
+    <div class="field full"><label>Image (adresse web)</label><input class="input" name="cover_url" value="${esc(it.cover_url)}" placeholder="https://… (sinon trouvée automatiquement)"></div>
+    <div class="field full"><label>Notes perso (défauts, dédicace, provenance…)</label><textarea class="input" name="notes">${esc(it.notes)}</textarea></div>
+  </div>`;
+}
+
+export function readItemForm(root) {
+  const form = $("#item-form", root), d = { extra: {} };
+  $$("input[name], select[name], textarea[name]", form).forEach((el) => {
+    const v = el.value.trim();
+    if (el.name.startsWith("x.")) d.extra[el.name.slice(2)] = v; else d[el.name] = v;
+  });
+  const p = $(".picker.cond", form); if (p) d.condition = p.dataset.value || "";
+  ["purchase_price", "estimated_value", "sale_price"].forEach((k) => { if (k in d) d[k] = d[k] === "" ? null : parseFloat(String(d[k]).replace(",", ".")); });
+  d.quantity = parseInt(d.quantity || "1", 10) || 1;
+  return d;
+}
+
+function bindForm(sh, data, rerender) {
+  $('[name="category"]', sh).onchange = (e) => {
+    const cur = readItemForm(sh);
+    const nd = { ...data, ...cur, extra: { ...(data.extra || {}), ...cur.extra }, category: e.target.value };
+    if ((nd.category === "carte") !== (data.category === "carte")) nd.condition = nd.category === "carte" ? "NM" : "bon";
+    rerender(nd);
+  };
+  bindPicker($(".picker.cond", sh));
+  api("/api/locations").then((l) => { const dl = $("#locs", sh); if (dl) dl.innerHTML = l.map((x) => `<option value="${esc(x)}">`).join(""); }).catch(() => {});
+}
+
+export function openItemSheet(prefill, { title = "Ajouter à ma bibliothèque", onSaved } = {}) {
+  let data = { quantity: 1, status: "owned", extra: {}, ...prefill };
+  const sh = sheet("");
+  const render = (d) => {
+    data = d;
+    sh.innerHTML = `<div class="grip"></div><h2>${esc(title)}</h2>${itemFormHTML(d)}
+      <div class="btns" style="margin-top:18px;position:sticky;bottom:0;padding:10px 0 4px;background:var(--bg2)"><button class="btn ghost" id="f-cancel">Annuler</button><button class="btn primary" id="f-save">Enregistrer</button></div>`;
+    bindForm(sh, d, render);
+    $("#f-cancel", sh).onclick = () => closeSheet();
+    $("#f-save", sh).onclick = save;
+  };
+  const save = async () => {
+    const f = readItemForm(sh);
+    const d = { ...data, ...f, extra: { ...(data.extra || {}), ...Object.fromEntries(Object.entries(f.extra).filter(([, v]) => v !== "")) } };
+    if (!d.title) return toast("Il faut au moins un titre");
+    if (d.market_value && (d.estimated_value === null || d.estimated_value === data.estimated_value)) d.estimated_value = round2(d.market_value * coefFor(d.category, d.condition, d.completeness));
+    try {
+      const saved = await api("/api/items", { method: "POST", body: d });
+      closeSheet();
+      toast(d.status === "wishlist" ? "Ajouté à tes envies ✨" : "Rangé dans ta bibliothèque ✓");
+      window.dispatchEvent(new Event("cm:changed"));
+      onSaved ? onSaved(saved) : (location.hash = `#/item/${saved.id}`);
+    } catch (e) { toast("Erreur : " + e.message); }
+  };
+  render(data);
+}
+
+function editSheet(it, done) {
+  let data = it;
+  const sh = sheet("");
+  const render = (d) => {
+    data = d;
+    sh.innerHTML = `<div class="grip"></div><h2>Modifier</h2>${itemFormHTML(d)}
+      <div class="btns" style="margin-top:18px;position:sticky;bottom:0;padding:10px 0 4px;background:var(--bg2)"><button class="btn ghost" id="f-cancel">Annuler</button><button class="btn primary" id="f-save">Enregistrer</button></div>`;
+    bindForm(sh, d, render);
+    $("#f-cancel", sh).onclick = () => closeSheet();
+    $("#f-save", sh).onclick = async () => {
+      const f = readItemForm(sh);
+      if (f.estimated_value === it.estimated_value) delete f.estimated_value;
+      try { await api(`/api/items/${it.id}`, { method: "PUT", body: f }); closeSheet(); toast("Enregistré ✓"); window.dispatchEvent(new Event("cm:changed")); done(); }
+      catch (e) { toast("Erreur : " + e.message); }
+    };
+  };
+  render(data);
+}
+
+// ------------------------------------------------------------ fiche
+export async function viewItem(id) {
+  const v = view();
+  v.innerHTML = `<div class="spinner"></div>`;
+  let it;
+  try { it = await api(`/api/items/${id}`); } catch (e) { v.innerHTML = `<div class="empty"><div class="e">🤷</div><h3>Objet introuvable</h3></div>`; return; }
+  const c = it.category, x = it.extra || {}, shape = shapeFor(c);
+  const src = coverSrc(it);
+  const fields = (S.meta.fields[c] || []).filter((f) => !["x.summary", "x.tracklist"].includes(f.key));
+  const kv = [["Type", `${cat(c).icon} ${esc(cat(c).label)}`],
+    ...fields.map((f) => { const val = getVal(it, f.key); return val ? [esc(f.label), esc(optLabel(f, val))] : null; }).filter(Boolean),
+    it.barcode && ["Code-barres", esc(it.barcode)], it.location && ["Rangement", esc(it.location)], ["Statut", esc(statusLabel(it.status))],
+    it.purchase_price != null && ["Acheté", eur(it.purchase_price) + (it.purchase_date ? ` le ${new Date(it.purchase_date).toLocaleDateString("fr-FR")}` : "")],
+    it.status === "sold" && it.sale_price != null && ["Vendu", eur(it.sale_price)], ["Ajouté le", esc((it.created_at || "").slice(0, 10).split("-").reverse().join("/"))]].filter(Boolean);
+  const gain = it.estimated_value != null && it.purchase_price != null ? (it.estimated_value - it.purchase_price) * it.quantity : null;
+  v.innerHTML = `
+    <div class="hero"><div class="blur" style="background-image:url('${esc(x.backdrop || src)}')"></div>
+      <div class="in"><div class="cover3d"><div class="cv ${shape} ${["box", "card"].includes(shape) ? "contain" : ""}" id="cv">${src ? `<img src="${esc(src)}">` : cat(c).icon}<div class="shine"></div></div></div>
+        <div><span class="back" onclick="history.length > 1 ? history.back() : (location.hash='#/biblio')">${ic("back", 'style="width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2"')} Retour</span>
+          <h1>${esc(it.title)}${it.volume ? ` <span class="muted" style="font-weight:400">T.${esc(it.volume)}</span>` : ""}</h1>
+          <div class="by">${esc([it.subtitle, it.platform, it.publisher, it.year].filter(Boolean).join(" · "))}</div>
+          <div class="badges">${it.condition ? `<span class="badge ${condClass(it.condition)}">${esc(condLabel(it.condition))}</span>` : ""}${it.completeness ? `<span class="badge">${esc(complLabel(it.completeness))}</span>` : ""}
+            ${it.quantity > 1 ? `<span class="badge">×${it.quantity}</span>` : ""}${it.grading ? `<span class="badge sky">${esc(it.grading)}</span>` : ""}${it.status !== "owned" ? `<span class="badge sky">${esc(statusLabel(it.status))}</span>` : ""}</div></div></div></div>
+    <div class="detail"><div>
+      ${x.summary ? `<div class="panel"><h3>Résumé</h3><div class="resume clamp" onclick="this.classList.toggle('clamp')">${esc(x.summary)}</div>${x.genres ? `<div class="row" style="margin-top:12px">${x.genres.split(/,\s*/).slice(0, 8).map((g) => `<span class="badge">${esc(g)}</span>`).join("")}</div>` : ""}</div>` : ""}
+      <div class="panel"><h3>Informations</h3><dl class="kv">${kv.map(([k, val]) => `<dt>${k}</dt><dd>${val}</dd>`).join("")}</dl></div>
+      ${x.tracklist ? `<div class="panel"><h3>Titres</h3><div class="tracklist">${esc(x.tracklist)}</div></div>` : ""}
+      ${it.notes ? `<div class="panel"><h3>Mes notes</h3><div class="resume">${esc(it.notes)}</div></div>` : ""}
+      <div class="panel"><h3>Photos de mon exemplaire</h3><div class="photos" id="photos">
+        ${it.photos.map((p) => `<div class="ph"><img src="/media/photos/${encodeURIComponent(p.filename)}" loading="lazy"><button data-pid="${p.id}" title="Supprimer">✕</button></div>`).join("")}
+        <label class="add">📸<br>Ajouter<input type="file" accept="image/*" multiple hidden id="ph-in"></label></div></div>
+    </div><div>
+      <div class="value-card"><div class="lbl">Valeur estimée${it.quantity > 1 ? " · par exemplaire" : ""}</div><div class="big">${eur(it.estimated_value)}</div>
+        ${it.quantity > 1 && it.estimated_value != null ? `<div class="line">Total ×${it.quantity} : <b style="color:var(--text)">${eur(it.estimated_value * it.quantity)}</b></div>` : ""}
+        ${it.market_value != null ? `<div class="line">Prix du marché ${eur(it.market_value)} × état ${coefFor(c, it.condition, it.completeness).toFixed(2)}</div>` : ""}
+        ${gain != null ? `<div class="line ${gain >= 0 ? "pos" : "neg"}" style="font-weight:650;margin-top:4px">${gain >= 0 ? "▲ +" : "▼ "}${eur(gain)} par rapport au prix d'achat</div>` : ""}
+        <div class="src">${esc(it.value_source || (it.estimated_value != null ? "Valeur saisie à la main" : "Pas encore de prix automatique"))}${it.value_updated_at ? ` · ${esc(it.value_updated_at)}` : ""}</div>
+        ${it.estimated_value ? trioHTML(it.estimated_value) : ""}
+        ${chartSVG(it.history.map((h) => h.estimated_value))}
+        <div class="row" style="margin-top:12px;position:relative;z-index:1"><button class="btn sm" id="b-ref">↻ Actualiser le prix</button><button class="btn sm" id="b-enr">✨ Infos & image</button></div></div>
+      <div class="panel"><h3>Prix réels en occasion</h3>${linksHTML(quickLinks(searchQueryFor(it), c, it.game))}</div>
+      <div class="btns"><button class="btn primary" id="b-edit">✎ Modifier</button>${it.status !== "sold" ? `<button class="btn" id="b-sold">💶 Vendu</button>` : ""}</div>
+      <div class="btns" style="margin-top:10px">${it.status === "wishlist" ? `<button class="btn" id="b-got">✓ Je l'ai eu</button>` : `<button class="btn" id="b-sale">${it.status === "for_sale" ? "Retirer de la vente" : "🏷️ En vente"}</button>`}
+        <button class="btn" id="b-dup">⧉ Dupliquer</button><button class="btn danger" id="b-del">Supprimer</button></div>
+    </div></div>`;
+  tilt($("#cv"));
+  if (src) $("#cv").onclick = () => lightbox(src);
+  const reload = () => viewItem(id);
+  const put = async (body, msg) => { await api(`/api/items/${id}`, { method: "PUT", body }); toast(msg); window.dispatchEvent(new Event("cm:changed")); reload(); };
+  $("#b-ref").onclick = async (e) => { e.target.disabled = true; e.target.textContent = "Recherche…";
+    try { const r = await api(`/api/items/${id}/refresh`, { method: "POST" }); toast(r.estimate.market ? `Nouvelle valeur : ${eur(r.estimate.adjusted)}` : "Pas de prix trouvé automatiquement : regarde les ventes réelles"); reload(); } catch (err) { toast(err.message); e.target.disabled = false; } };
+  $("#b-enr").onclick = async (e) => { e.target.disabled = true; e.target.textContent = "Recherche…";
+    try { await api(`/api/items/${id}/enrich`, { method: "POST" }); toast("Fiche complétée ✨"); reload(); } catch (err) { toast(err.message); e.target.disabled = false; } };
+  $("#b-edit").onclick = () => editSheet(it, reload);
+  const bs = $("#b-sold"); if (bs) bs.onclick = () => {
+    const sh = sheet(`<h2>Marquer comme vendu</h2><div class="field"><label>Prix de vente (€)</label><input class="input" id="sp" inputmode="decimal" value="${esc(it.estimated_value ?? "")}"></div>
+      <div class="btns" style="margin-top:14px"><button class="btn ghost" onclick="closeSheet()">Annuler</button><button class="btn primary" id="sp-ok">Valider</button></div>`);
+    $("#sp-ok", sh).onclick = () => { closeSheet(); put({ status: "sold", sale_price: parseFloat($("#sp", sh).value.replace(",", ".")) || null }, "Vente enregistrée 💶"); };
+  };
+  const bsa = $("#b-sale"); if (bsa) bsa.onclick = () => put({ status: it.status === "for_sale" ? "owned" : "for_sale" }, it.status === "for_sale" ? "Retiré de la vente" : "En vente 🏷️");
+  const bg = $("#b-got"); if (bg) bg.onclick = () => put({ status: "owned", purchase_date: new Date().toISOString().slice(0, 10) }, "Bienvenue dans la bibliothèque ✓");
+  $("#b-dup").onclick = async () => { const n = await api(`/api/items/${id}/duplicate`, { method: "POST" }); toast("Copie créée"); location.hash = `#/item/${n.id}`; };
+  $("#b-del").onclick = () => {
+    const sh = sheet(`<h2>Supprimer « ${esc(it.title)} » ?</h2><p class="muted">L'objet, ses photos et son historique de prix seront effacés définitivement.</p>
+      <div class="btns" style="margin-top:14px"><button class="btn ghost" onclick="closeSheet()">Annuler</button><button class="btn danger" id="del-ok">Supprimer</button></div>`);
+    $("#del-ok", sh).onclick = async () => { await api(`/api/items/${id}`, { method: "DELETE" }); closeSheet(); toast("Supprimé"); window.dispatchEvent(new Event("cm:changed")); location.hash = "#/biblio"; };
+  };
+  $("#ph-in").onchange = async (e) => {
+    const files = [...e.target.files];
+    for (const [i, f] of files.entries()) {
+      toast(`Envoi de la photo ${i + 1}/${files.length}…`);
+      const fd = new FormData(); fd.append("file", await shrink(f), f.name.replace(/\.\w+$/, ".jpg"));
+      try { await api(`/api/items/${id}/photos`, { method: "POST", body: fd }); } catch (err) { toast(err.message); }
+    }
+    reload();
+  };
+  $("#photos").onclick = async (e) => {
+    const b = e.target.closest("button[data-pid]");
+    if (b) { await api(`/api/photos/${b.dataset.pid}`, { method: "DELETE" }); return reload(); }
+    const im = e.target.closest(".ph img"); if (im) lightbox(im.src);
+  };
+}

@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0e0c0a"><title>CollecMaison — connexion</title><link rel="icon" href="/static/icon.svg">
+<link rel="stylesheet" href="/static/css/app.css?v=2">
+<style>body{display:grid;place-items:center;padding:24px}.box{width:100%;max-width:360px;text-align:center}.box img{width:84px;margin:0 auto 18px;border-radius:22px}
+h1{font-family:var(--serif);font-weight:600;margin:0 0 6px}h1 em{color:var(--gold);font-style:normal}p{color:var(--muted);margin:0 0 22px}.err{color:var(--red);margin:-8px 0 14px;font-weight:600}</style></head>
+<body><form class="box" method="post" action="/login"><img src="/static/icon-192.png" alt=""><h1>Collec<em>Maison</em></h1><p>Ta collection, sa valeur.</p>
+<div class="err" id="err" hidden>Mot de passe incorrect</div>
+<input class="input" type="password" name="password" placeholder="Mot de passe" autofocus autocomplete="current-password" style="margin-bottom:12px">
+<button class="btn primary block">Entrer</button></form>
+<script>if(location.search.includes("err"))document.getElementById("err").hidden=false</script></body></html>

@@ -1,0 +1,923 @@
+"""CollecMaison — gestion de collection + estimation de valeur."""
+import asyncio
+import csv
+import hashlib
+import hmac
+import io
+import json
+import os
+import re
+import secrets
+import time
+import uuid
+from datetime import datetime, timedelta
+
+import httpx
+from fastapi import BackgroundTasks, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+
+from . import cards, catalog, config, db, enrich, komga, providers
+from .config import get as cfg
+
+STATIC = os.path.join(os.path.dirname(__file__), "static")
+VERSION = "2.0.0"
+
+app = FastAPI(title="CollecMaison", version=VERSION)
+db.init()
+
+# ---------------------------------------------------------------- authentification (optionnelle)
+SECRET = db.get_setting("secret") or secrets.token_hex(32)
+db.set_setting("secret", SECRET)
+
+
+def _token():
+    return hmac.new(SECRET.encode(), cfg("APP_PASSWORD").encode(), hashlib.sha256).hexdigest()
+
+
+PUBLIC = ("/login", "/static/", "/manifest.webmanifest", "/sw.js", "/api/health")
+
+
+@app.middleware("http")
+async def auth(request: Request, call_next):
+    if cfg("APP_PASSWORD") and not request.url.path.startswith(PUBLIC):
+        if not hmac.compare_digest(request.cookies.get("cm_auth", ""), _token()):
+            if request.url.path.startswith("/api/") or request.url.path.startswith("/media/"):
+                return JSONResponse({"detail": "Non connecté"}, status_code=401)
+            return RedirectResponse("/login")
+    return await call_next(request)
+
+
+@app.get("/login", response_class=HTMLResponse)
+async def login_page():
+    return FileResponse(os.path.join(STATIC, "login.html"))
+
+
+@app.post("/login")
+async def login(request: Request):
+    form = await request.form()
+    pw = cfg("APP_PASSWORD")
+    if pw and hmac.compare_digest(str(form.get("password", "")), pw):
+        r = RedirectResponse("/", status_code=303)
+        r.set_cookie("cm_auth", _token(), max_age=3600 * 24 * 180, httponly=True, samesite="lax", secure=False)
+        return r
+    return RedirectResponse("/login?err=1", status_code=303)
+
+
+@app.get("/logout")
+async def logout():
+    r = RedirectResponse("/login")
+    r.delete_cookie("cm_auth")
+    return r
+
+
+# ---------------------------------------------------------------- pages
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+
+@app.get("/", response_class=HTMLResponse)
+async def index():
+    return FileResponse(os.path.join(STATIC, "index.html"), headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/manifest.webmanifest")
+async def manifest():
+    return FileResponse(os.path.join(STATIC, "manifest.webmanifest"), media_type="application/manifest+json")
+
+
+@app.get("/sw.js")
+async def sw():
+    return FileResponse(os.path.join(STATIC, "sw.js"), media_type="application/javascript", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/media/photos/{name}")
+async def media_photo(name: str):
+    path = os.path.join(db.PHOTOS_DIR, os.path.basename(name))
+    if not os.path.exists(path):
+        raise HTTPException(404)
+    return FileResponse(path, headers={"Cache-Control": "max-age=31536000"})
+
+
+@app.get("/media/covers/{name}")
+async def media_cover(name: str):
+    path = os.path.join(db.COVERS_DIR, os.path.basename(name))
+    if not os.path.exists(path):
+        raise HTTPException(404)
+    return FileResponse(path, headers={"Cache-Control": "max-age=31536000"})
+
+
+@app.get("/api/health")
+async def health():
+    return {"ok": True, "version": VERSION}
+
+
+@app.get("/api/meta")
+async def meta():
+    return {
+        "version": VERSION, "categories": catalog.CATEGORIES, "conditions": catalog.CONDITIONS_GENERAL,
+        "conditions_cards": catalog.CONDITIONS_CARDS, "completeness": catalog.COMPLETENESS,
+        "statuses": catalog.STATUSES, "card_games": catalog.CARD_GAMES,
+        "services": providers.services_status(), "auth": bool(cfg("APP_PASSWORD")),
+        "auto_refresh_days": config.num("AUTO_REFRESH_DAYS", 7), "komga": komga.configured(), "komga_public_url": komga.KPUB(),
+        "fields": catalog.FIELDS, "resale_fees": config.num("RESALE_FEES", 12), "target_margin": config.num("TARGET_MARGIN", 50),
+    }
+
+
+# ---------------------------------------------------------------- objets
+def _item_full(c, item_id):
+    it = db.row_to_dict(c.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone())
+    if not it:
+        return None
+    it["photos"] = [dict(r) for r in c.execute("SELECT id, filename, created_at FROM photos WHERE item_id=? ORDER BY id", (item_id,))]
+    it["history"] = [dict(r) for r in c.execute(
+        "SELECT market_value, estimated_value, source, created_at FROM price_history WHERE item_id=? ORDER BY id", (item_id,))]
+    return it
+
+
+SORTS = {
+    "recent": "created_at DESC, id DESC", "title": "title COLLATE NOCASE ASC",
+    "value": "COALESCE(estimated_value,0)*quantity DESC", "value_asc": "COALESCE(estimated_value,0)*quantity ASC",
+    "updated": "updated_at DESC", "gain": "(COALESCE(estimated_value,0) - COALESCE(purchase_price,0))*quantity DESC",
+}
+
+
+@app.get("/api/items")
+async def list_items(q: str = "", category: str = "", status: str = "", condition: str = "", game: str = "",
+                     location: str = "", sort: str = "recent", limit: int = 60, offset: int = 0):
+    limit = max(1, min(limit, 10000))
+    where, args = [], []
+    if q:
+        where.append("(title LIKE ? OR subtitle LIKE ? OR barcode LIKE ? OR set_name LIKE ? OR notes LIKE ? OR publisher LIKE ? OR location LIKE ?)")
+        args += [f"%{q}%"] * 7
+    if status == "active":
+        where.append("status IN ('owned','for_sale')")
+        status = ""
+    for field, val in (("category", category), ("status", status), ("condition", condition), ("game", game), ("location", location)):
+        if val:
+            where.append(f"{field}=?")
+            args.append(val)
+    w = ("WHERE " + " AND ".join(where)) if where else ""
+    order = SORTS.get(sort, SORTS["recent"])
+    with db.connect() as c:
+        total = c.execute(f"SELECT COUNT(*) n, COALESCE(SUM(quantity),0) q, COALESCE(SUM(COALESCE(estimated_value,0)*quantity),0) v FROM items {w}", args).fetchone()
+        rows = c.execute(f"""SELECT i.*, (SELECT filename FROM photos p WHERE p.item_id=i.id ORDER BY id LIMIT 1) AS photo
+                             FROM items i {w} ORDER BY {order} LIMIT ? OFFSET ?""", args + [limit, offset]).fetchall()
+    return {"total": total["n"], "quantity": total["q"], "value": round(total["v"], 2),
+            "items": [db.row_to_dict(r) for r in rows]}
+
+
+@app.get("/api/locations")
+async def locations():
+    with db.connect() as c:
+        return [r[0] for r in c.execute("SELECT DISTINCT location FROM items WHERE location<>'' ORDER BY location")]
+
+
+async def _download_cover(item_id: int, url: str):
+    if not url or not url.startswith("http"):
+        return
+    try:
+        async with providers.client() as c:
+            r = await c.get(url)
+        if r.status_code == 200 and r.headers.get("content-type", "").startswith("image/") and len(r.content) > 500:
+            ext = {"image/png": ".png", "image/webp": ".webp", "image/gif": ".gif"}.get(r.headers["content-type"].split(";")[0], ".jpg")
+            name = f"{item_id}_{uuid.uuid4().hex[:8]}{ext}"
+            with open(os.path.join(db.COVERS_DIR, name), "wb") as f:
+                f.write(r.content)
+            with db.connect() as c:
+                c.execute("UPDATE items SET cover_local=? WHERE id=?", (name, item_id))
+    except Exception:
+        pass
+
+
+@app.post("/api/items")
+async def create_item(request: Request, bg: BackgroundTasks):
+    data = await request.json()
+    d = db.clean_item(data)
+    if not d.get("title"):
+        raise HTTPException(400, "Titre obligatoire")
+    if d.get("category") not in catalog.CATEGORY_IDS:
+        d["category"] = "autre"
+    cols = ",".join(d.keys())
+    with db.connect() as c:
+        cur = c.execute(f"INSERT INTO items ({cols}) VALUES ({','.join('?' * len(d))})", list(d.values()))
+        item_id = cur.lastrowid
+        if d.get("market_value") is not None or d.get("estimated_value") is not None:
+            c.execute("INSERT INTO price_history(item_id, market_value, estimated_value, source) VALUES (?,?,?,?)",
+                      (item_id, d.get("market_value"), d.get("estimated_value"), d.get("value_source", "")))
+        it = _item_full(c, item_id)
+    bg.add_task(_after_create, item_id, d.get("estimated_value") is None and data.get("auto_estimate", True))
+    return it
+
+
+async def _after_create(item_id: int, estimate: bool):
+    try:
+        await enrich_item(item_id)
+    except Exception:
+        pass
+    with db.connect() as c:
+        r = c.execute("SELECT cover_url, cover_local FROM items WHERE id=?", (item_id,)).fetchone()
+    if r and r["cover_url"] and not r["cover_local"]:
+        await _download_cover(item_id, r["cover_url"])
+    if estimate:
+        await refresh_item(item_id)
+
+
+async def enrich_item(item_id: int, force_cover=False):
+    with db.connect() as c:
+        it = db.row_to_dict(c.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone())
+    if not it:
+        return None
+    upd, extra = await enrich.enrich(it, force_cover)
+    upd["extra"] = json.dumps(extra, ensure_ascii=False)
+    with db.connect() as c:
+        sets = ",".join(f"{k}=?" for k in upd)
+        c.execute(f"UPDATE items SET {sets}, updated_at=datetime('now') WHERE id=?", list(upd.values()) + [item_id])
+    return upd
+
+
+@app.post("/api/items/{item_id}/enrich")
+async def enrich_endpoint(item_id: int):
+    upd = await enrich_item(item_id, force_cover=True)
+    if upd is None:
+        raise HTTPException(404)
+    if upd.get("cover_url"):
+        with db.connect() as c:
+            c.execute("UPDATE items SET cover_local='' WHERE id=?", (item_id,))
+        await _download_cover(item_id, upd["cover_url"])
+    with db.connect() as c:
+        return _item_full(c, item_id)
+
+
+@app.get("/api/items/{item_id}")
+async def get_item(item_id: int):
+    with db.connect() as c:
+        it = _item_full(c, item_id)
+    if not it:
+        raise HTTPException(404)
+    return it
+
+
+@app.put("/api/items/{item_id}")
+async def update_item(item_id: int, request: Request, bg: BackgroundTasks):
+    data = await request.json()
+    d = db.clean_item(data)
+    d.pop("cover_local", None)
+    with db.connect() as c:
+        old = db.row_to_dict(c.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone())
+        if not old:
+            raise HTTPException(404)
+        if isinstance(data.get("extra"), dict):
+            merged = {**(old.get("extra") or {}), **data["extra"]}
+            d["extra"] = json.dumps({k: v for k, v in merged.items() if v not in (None, "")}, ensure_ascii=False)
+        # changement d'état / finition => on recalcule la valeur ajustée
+        if old.get("market_value") and ("condition" in d or "completeness" in d or "finish" in d) and "estimated_value" not in data:
+            cat = d.get("category", old["category"])
+            coef = catalog.condition_coef(cat, d.get("condition", old["condition"]), d.get("completeness", old["completeness"]))
+            d["estimated_value"] = round(old["market_value"] * coef, 2)
+        if d:
+            sets = ",".join(f"{k}=?" for k in d)
+            c.execute(f"UPDATE items SET {sets}, updated_at=datetime('now') WHERE id=?", list(d.values()) + [item_id])
+        it = _item_full(c, item_id)
+    if d.get("cover_url") and d["cover_url"] != old.get("cover_url"):
+        bg.add_task(_download_cover, item_id, d["cover_url"])
+    if "finish" in d and d["finish"] != old.get("finish") and old["category"] == "carte":
+        bg.add_task(refresh_item, item_id)
+    return it
+
+
+@app.delete("/api/items/{item_id}")
+async def delete_item(item_id: int):
+    with db.connect() as c:
+        for r in c.execute("SELECT filename FROM photos WHERE item_id=?", (item_id,)).fetchall():
+            try:
+                os.remove(os.path.join(db.PHOTOS_DIR, r["filename"]))
+            except OSError:
+                pass
+        c.execute("DELETE FROM items WHERE id=?", (item_id,))
+    return {"ok": True}
+
+
+@app.post("/api/items/{item_id}/duplicate")
+async def duplicate_item(item_id: int):
+    with db.connect() as c:
+        it = db.row_to_dict(c.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone())
+        if not it:
+            raise HTTPException(404)
+        d = db.clean_item(it)
+        cols = ",".join(d.keys())
+        cur = c.execute(f"INSERT INTO items ({cols}) VALUES ({','.join('?' * len(d))})", list(d.values()))
+        return _item_full(c, cur.lastrowid)
+
+
+@app.post("/api/items/{item_id}/photos")
+async def add_photo(item_id: int, file: UploadFile = File(...)):
+    ext = os.path.splitext(file.filename or "")[1].lower()
+    if ext not in (".jpg", ".jpeg", ".png", ".webp", ".heic", ".gif"):
+        ext = ".jpg"
+    name = f"{item_id}_{uuid.uuid4().hex[:10]}{ext}"
+    content = await file.read()
+    if len(content) > 25 * 1024 * 1024:
+        raise HTTPException(413, "Photo trop lourde (25 Mo max)")
+    with open(os.path.join(db.PHOTOS_DIR, name), "wb") as f:
+        f.write(content)
+    with db.connect() as c:
+        c.execute("INSERT INTO photos(item_id, filename) VALUES (?,?)", (item_id, name))
+        return _item_full(c, item_id)
+
+
+@app.delete("/api/photos/{photo_id}")
+async def delete_photo(photo_id: int):
+    with db.connect() as c:
+        r = c.execute("SELECT * FROM photos WHERE id=?", (photo_id,)).fetchone()
+        if r:
+            try:
+                os.remove(os.path.join(db.PHOTOS_DIR, r["filename"]))
+            except OSError:
+                pass
+            c.execute("DELETE FROM photos WHERE id=?", (photo_id,))
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- estimation
+async def compute_estimate(item: dict):
+    """Renvoie {market, adjusted, coef, sources, links}."""
+    cat = item.get("category", "autre")
+    market, sources = None, []
+    if cat == "carte" and item.get("game") in cards.DETAIL and item.get("ref_external"):
+        try:
+            det = await cards.DETAIL[item["game"]](item["ref_external"])
+            market = cards.card_market((det or {}).get("prices"), item.get("finish", ""))
+            if market:
+                sources.append(market)
+        except Exception:
+            pass
+    else:
+        res = await providers.estimate(item)
+        market, sources = res["market"], res["sources"]
+    coef = catalog.condition_coef(cat, item.get("condition", ""), item.get("completeness", ""))
+    adjusted = round(market["median"] * coef, 2) if market and market.get("median") else None
+    query = item.get("title", "")
+    if cat == "carte":
+        query = f"{item.get('title', '')} {item.get('number', '')}".strip()
+    elif cat in ("cd", "vinyle") and item.get("subtitle"):
+        query = f"{item['subtitle']} {item['title']}"
+    elif cat in ("manga", "bd") and item.get("volume") and item["volume"] not in query:
+        query = f"{query} tome {item['volume']}"
+    elif cat == "jeu_video" and item.get("platform"):
+        query = f"{query} {item['platform']}"
+    fees = config.num("RESALE_FEES", 12) / 100
+    margin = config.num("TARGET_MARGIN", 50) / 100
+    resale_net = round(adjusted * (1 - fees), 2) if adjusted else None
+    max_buy = round(resale_net / (1 + margin), 2) if resale_net else None
+    return {"market": market, "adjusted": adjusted, "coef": coef, "sources": sources, "resale_net": resale_net, "max_buy": max_buy,
+            "fees": fees, "margin": margin,
+            "links": providers.quick_links(providers.clean_title(query) or query, cat, item.get("game", "")),
+            "barcode_links": providers.quick_links(item["barcode"], cat) if item.get("barcode") else []}
+
+
+async def refresh_item(item_id: int):
+    with db.connect() as c:
+        it = db.row_to_dict(c.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone())
+    if not it:
+        return None
+    est = await compute_estimate(it)
+    now = datetime.now().strftime("%Y-%m-%d %H:%M")
+    with db.connect() as c:
+        if est["market"] and est["market"].get("median"):
+            c.execute("""UPDATE items SET market_value=?, estimated_value=?, value_source=?, value_updated_at=? WHERE id=?""",
+                      (est["market"]["median"], est["adjusted"], est["market"]["source"], now, item_id))
+            c.execute("INSERT INTO price_history(item_id, market_value, estimated_value, source) VALUES (?,?,?,?)",
+                      (item_id, est["market"]["median"], est["adjusted"], est["market"]["source"]))
+        else:
+            c.execute("UPDATE items SET value_updated_at=? WHERE id=?", (now, item_id))
+    return est
+
+
+@app.post("/api/items/{item_id}/refresh")
+async def refresh_endpoint(item_id: int):
+    est = await refresh_item(item_id)
+    if est is None:
+        raise HTTPException(404)
+    with db.connect() as c:
+        return {"item": _item_full(c, item_id), "estimate": est}
+
+
+@app.get("/api/items/{item_id}/estimate")
+async def item_estimate(item_id: int):
+    with db.connect() as c:
+        it = db.row_to_dict(c.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone())
+    if not it:
+        raise HTTPException(404)
+    return await compute_estimate(it)
+
+
+@app.post("/api/estimate")
+async def estimate_any(request: Request):
+    return await compute_estimate(await request.json())
+
+
+_refresh_state = {"running": False, "done": 0, "total": 0}
+
+
+async def refresh_all(older_than_days: float = 0):
+    if _refresh_state["running"]:
+        return
+    _refresh_state.update(running=True, done=0)
+    try:
+        limit = (datetime.now() - timedelta(days=older_than_days)).strftime("%Y-%m-%d %H:%M")
+        with db.connect() as c:
+            ids = [r[0] for r in c.execute(
+                "SELECT id FROM items WHERE status IN ('owned','for_sale','wishlist') AND (value_updated_at='' OR value_updated_at<?) ORDER BY value_updated_at",
+                (limit,))]
+        _refresh_state["total"] = len(ids)
+        for i in ids:
+            try:
+                await refresh_item(i)
+            except Exception:
+                pass
+            _refresh_state["done"] += 1
+            await asyncio.sleep(1.5)  # on reste poli avec les API gratuites
+    finally:
+        _refresh_state["running"] = False
+
+
+@app.post("/api/refresh-all")
+async def refresh_all_endpoint(bg: BackgroundTasks):
+    bg.add_task(refresh_all, 0)
+    return {"started": True}
+
+
+@app.get("/api/refresh-status")
+async def refresh_status():
+    return _refresh_state
+
+
+@app.on_event("startup")
+async def _startup():
+    async def loop():
+        await asyncio.sleep(60)
+        while True:
+            days = config.num("AUTO_REFRESH_DAYS", 7)
+            if days > 0:
+                try:
+                    await refresh_all(days)
+                except Exception:
+                    pass
+            await asyncio.sleep(6 * 3600)
+    asyncio.create_task(loop())
+
+
+# ---------------------------------------------------------------- recherche / scan
+def _owned_matches(barcode="", title="", ref=""):
+    with db.connect() as c:
+        rows = []
+        if barcode:
+            rows = c.execute("SELECT id,title,condition,quantity,estimated_value,status FROM items WHERE barcode=?", (barcode,)).fetchall()
+        if not rows and ref:
+            rows = c.execute("SELECT id,title,condition,quantity,estimated_value,status FROM items WHERE ref_external=?", (ref,)).fetchall()
+        return [dict(r) for r in rows]
+
+
+@app.get("/api/lookup/barcode/{code}")
+async def lookup_barcode(code: str, condition: str = "", asked: float | None = None):
+    code = "".join(ch for ch in code if ch.isalnum())
+    owned = _owned_matches(barcode=code)
+    found = await providers.identify_barcode(code)
+    if not found:
+        found = {"title": "", "barcode": code, "category": "autre", "source": ""}
+    found.setdefault("barcode", code)
+    found["condition"] = condition
+    est = await compute_estimate(found) if found.get("title") or code else None
+    if est and not found.get("title"):
+        est["links"] = providers.quick_links(code)
+    with db.connect() as c:
+        c.execute("INSERT INTO scans(query,title,category,cover_url,market_value,asked_price) VALUES (?,?,?,?,?,?)",
+                  (code, found.get("title", ""), found.get("category", ""), found.get("cover_url", ""),
+                   (est or {}).get("market", {}).get("median") if est and est.get("market") else None, asked))
+    return {"found": bool(found.get("title")), "item": found, "owned": owned, "estimate": est}
+
+
+@app.get("/api/lookup/text")
+async def lookup_text(q: str, category: str = ""):
+    return {"results": await providers.search_text(q, category)}
+
+
+@app.get("/api/cards/search")
+async def cards_search(game: str, q: str):
+    if game not in cards.SEARCH:
+        raise HTTPException(400, "Jeu non géré pour la recherche automatique")
+    return {"results": await cards.SEARCH[game](q)}
+
+
+@app.get("/api/cards/{game}/{card_id:path}")
+async def card_detail(game: str, card_id: str, finish: str = "", condition: str = "NM"):
+    if game not in cards.DETAIL:
+        raise HTTPException(400)
+    det = await cards.DETAIL[game](card_id)
+    if not det:
+        raise HTTPException(404)
+    det["owned"] = _owned_matches(ref=card_id)
+    item = {"category": "carte", "game": game, "ref_external": card_id, "title": det["title"],
+            "number": det.get("number", ""), "finish": finish, "condition": condition}
+    market = cards.card_market(det.get("prices"), finish)
+    coef = catalog.condition_coef("carte", condition)
+    det["estimate"] = {"market": market, "adjusted": round(market["median"] * coef, 2) if market else None, "coef": coef,
+                       "sources": [market] if market else [],
+                       "links": providers.quick_links(f"{det['title']} {det.get('number', '')}".strip(), "carte", game)}
+    return det
+
+
+@app.get("/api/scans")
+async def scans(limit: int = 50):
+    with db.connect() as c:
+        return [dict(r) for r in c.execute("SELECT * FROM scans ORDER BY id DESC LIMIT ?", (limit,))]
+
+
+@app.delete("/api/scans")
+async def clear_scans():
+    with db.connect() as c:
+        c.execute("DELETE FROM scans")
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- statistiques
+@app.get("/api/stats")
+async def stats():
+    with db.connect() as c:
+        active = "status IN ('owned','for_sale')"
+        g = c.execute(f"""SELECT COUNT(*) refs, COALESCE(SUM(quantity),0) qty,
+                COALESCE(SUM(COALESCE(estimated_value,0)*quantity),0) value,
+                COALESCE(SUM(COALESCE(purchase_price,0)*quantity),0) spent,
+                SUM(CASE WHEN estimated_value IS NULL THEN 1 ELSE 0 END) unvalued
+                FROM items WHERE {active}""").fetchone()
+        by_cat = [dict(r) for r in c.execute(f"""SELECT category, COUNT(*) refs, SUM(quantity) qty,
+                ROUND(COALESCE(SUM(COALESCE(estimated_value,0)*quantity),0),2) value
+                FROM items WHERE {active} GROUP BY category ORDER BY value DESC""")]
+        by_cond = [dict(r) for r in c.execute(f"SELECT condition, COUNT(*) n FROM items WHERE {active} GROUP BY condition ORDER BY n DESC")]
+        top = [db.row_to_dict(r) for r in c.execute(f"""SELECT id,title,category,cover_url,cover_local,estimated_value,quantity,condition
+                FROM items WHERE {active} AND estimated_value IS NOT NULL ORDER BY estimated_value DESC LIMIT 10""")]
+        sold = c.execute("""SELECT COUNT(*) n, COALESCE(SUM(sale_price),0) revenue,
+                COALESCE(SUM(sale_price - COALESCE(purchase_price,0)),0) profit FROM items WHERE status='sold'""").fetchone()
+        wish = c.execute("SELECT COUNT(*) n, COALESCE(SUM(estimated_value),0) v FROM items WHERE status='wishlist'").fetchone()
+        today = datetime.now().strftime("%Y-%m-%d")
+        c.execute("INSERT INTO snapshots(day,total_value,total_items) VALUES (?,?,?) ON CONFLICT(day) DO UPDATE SET total_value=excluded.total_value, total_items=excluded.total_items",
+                  (today, round(g["value"], 2), g["qty"]))
+        snaps = [dict(r) for r in c.execute("SELECT * FROM snapshots ORDER BY day DESC LIMIT 365")][::-1]
+    return {"refs": g["refs"], "qty": g["qty"], "value": round(g["value"], 2), "spent": round(g["spent"], 2),
+            "unvalued": g["unvalued"] or 0, "by_category": by_cat, "by_condition": by_cond, "top": top,
+            "sold": dict(sold), "wishlist": dict(wish), "history": snaps}
+
+
+# ---------------------------------------------------------------- export / sauvegarde
+@app.get("/api/export.csv")
+async def export_csv():
+    with db.connect() as c:
+        rows = [dict(r) for r in c.execute("SELECT * FROM items ORDER BY category, title")]
+    buf = io.StringIO()
+    if rows:
+        w = csv.DictWriter(buf, fieldnames=list(rows[0].keys()), delimiter=";")
+        w.writeheader()
+        w.writerows(rows)
+    return Response("﻿" + buf.getvalue(), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f"attachment; filename=collecmaison_{datetime.now():%Y%m%d}.csv"})
+
+
+@app.get("/api/backup.json")
+async def backup():
+    with db.connect() as c:
+        data = {t: [dict(r) for r in c.execute(f"SELECT * FROM {t}")] for t in ("items", "photos", "price_history", "scans")}
+    return Response(json.dumps({"version": VERSION, "date": datetime.now().isoformat(), **data}, ensure_ascii=False),
+                    media_type="application/json",
+                    headers={"Content-Disposition": f"attachment; filename=collecmaison_{datetime.now():%Y%m%d}.json"})
+
+
+@app.post("/api/import.json")
+async def import_backup(file: UploadFile = File(...)):
+    data = json.loads(await file.read())
+    n = 0
+    with db.connect() as c:
+        existing = {r[0] for r in c.execute("SELECT id FROM items")}
+        for it in data.get("items", []):
+            if it.get("id") in existing:
+                continue
+            d = db.clean_item(it)
+            d["id"] = it.get("id")
+            cols = ",".join(d.keys())
+            c.execute(f"INSERT INTO items ({cols}) VALUES ({','.join('?' * len(d))})", list(d.values()))
+            n += 1
+        for t in ("price_history",):
+            for r in data.get(t, []):
+                if r.get("item_id") in existing:
+                    continue
+                c.execute("INSERT INTO price_history(item_id,market_value,estimated_value,source,created_at) VALUES (?,?,?,?,?)",
+                          (r["item_id"], r.get("market_value"), r.get("estimated_value"), r.get("source", ""), r.get("created_at")))
+    return {"imported": n}
+
+
+# ---------------------------------------------------------------- bibliothèque (étagères) & Komga
+BOOKISH = ("manga", "bd", "livre")
+
+
+def _series_key(it):
+    return komga.norm(it["title"]) if it["category"] in BOOKISH else f"item-{it['id']}"
+
+
+def _physical_groups(rows):
+    shelves = {}
+    for it in rows:
+        sh = shelves.setdefault(it["category"], {})
+        key = _series_key(it)
+        g = sh.get(key)
+        cover = (f"/media/covers/{it['cover_local']}" if it.get("cover_local") else
+                 f"/media/photos/{it['photo']}" if it.get("photo") else it.get("cover_url") or "")
+        vol = komga.vol_number(it.get("volume"))
+        if not g:
+            g = sh[key] = {"key": key, "category": it["category"], "title": it["title"], "subtitle": it.get("subtitle") or it.get("platform") or "",
+                           "cover": cover, "first_vol": vol, "count": 0, "qty": 0, "volumes": [], "value": 0.0,
+                           "item_id": it["id"], "condition": it.get("condition", "")}
+        g["count"] += 1
+        g["qty"] += it.get("quantity") or 1
+        g["value"] += (it.get("estimated_value") or 0) * (it.get("quantity") or 1)
+        if vol:
+            g["volumes"].append(vol)
+            try:
+                if not g["first_vol"] or float(vol) < float(g["first_vol"]):
+                    g["first_vol"], g["cover"] = vol, cover or g["cover"]
+            except ValueError:
+                pass
+        if not g["cover"] and cover:
+            g["cover"] = cover
+        if g["count"] > 1 and it["category"] in BOOKISH:  # titre de série sans le numéro
+            g["title"] = re.sub(r"(?i)\s*[-–:,]?\s*(tome|t\.|vol\.?|volume)?\s*\d+\s*$", "", g["title"]).strip() or g["title"]
+    return shelves
+
+
+def _lib_category(name: str) -> str:
+    n = (name or "").lower()
+    if any(k in n for k in ("bd", "comic", "bande")):
+        return "bd"
+    if any(k in n for k in ("livre", "book", "roman", "ebook", "novel")):
+        return "livre"
+    return "manga"
+
+
+@app.get("/api/biblio/shelves")
+async def biblio_shelves(source: str = "papier"):
+    with db.connect() as c:
+        rows = [db.row_to_dict(r) for r in c.execute("""SELECT i.*, (SELECT filename FROM photos p WHERE p.item_id=i.id ORDER BY id LIMIT 1) AS photo
+                FROM items i WHERE status IN ('owned','for_sale') ORDER BY title COLLATE NOCASE""")]
+    shelves = _physical_groups(rows)
+    kidx = []
+    kst = await komga.status()
+    if kst.get("ok"):
+        try:
+            kidx = await komga.index()
+        except Exception:
+            kidx = []
+    out = []
+    for cdef in catalog.CATEGORIES:
+        groups = list(shelves.get(cdef["id"], {}).values())
+        if not groups:
+            continue
+        for g in groups:
+            g["volumes"] = sorted(set(g["volumes"]), key=lambda v: float(v))
+            g["value"] = round(g["value"], 2)
+            if kidx and g["category"] in BOOKISH:
+                m = komga.match_in(kidx, g["title"])
+                if m:
+                    g["komga"] = {"id": m["id"], "books": m["books"], "read": m["read"]}
+                    if not g["cover"]:
+                        g["cover"] = m["thumb"]
+        groups.sort(key=lambda g: g["title"].lower())
+        out.append({**cdef, "groups": groups})
+    if source == "mix" and kidx:
+        matched = {g["komga"]["id"] for sh in out for g in sh["groups"] if g.get("komga")}
+        libs = {l["id"]: l["name"] for l in kst.get("libraries", [])}
+        by_cat = {sh["id"]: sh for sh in out}
+        for s in kidx:
+            if s["id"] in matched:
+                continue
+            catid = _lib_category(libs.get(s["library_id"], ""))
+            sh = by_cat.get(catid)
+            if not sh:
+                cdef = next(c for c in catalog.CATEGORIES if c["id"] == catid)
+                sh = by_cat[catid] = {**cdef, "groups": []}
+                out.append(sh)
+            sh["groups"].append({"key": f"komga-{s['id']}", "category": catid, "title": s["title"], "subtitle": s.get("authors", ""),
+                                 "cover": s["thumb"], "count": 0, "qty": 0, "volumes": [], "value": 0, "digital_only": True,
+                                 "komga": {"id": s["id"], "books": s["books"], "read": s["read"]}})
+        for sh in out:
+            sh["groups"].sort(key=lambda g: g["title"].lower())
+        order = [c["id"] for c in catalog.CATEGORIES]
+        out.sort(key=lambda sh: order.index(sh["id"]))
+    return {"shelves": out, "komga": kst}
+
+
+@app.get("/api/biblio/group")
+async def biblio_group(category: str, key: str):
+    with db.connect() as c:
+        rows = [db.row_to_dict(r) for r in c.execute("""SELECT i.*, (SELECT filename FROM photos p WHERE p.item_id=i.id ORDER BY id LIMIT 1) AS photo
+                FROM items i WHERE category=? AND status IN ('owned','for_sale','wishlist') ORDER BY title""", (category,))]
+    items = [r for r in rows if _series_key(r) == key]
+    if not items:
+        raise HTTPException(404)
+    kseries, kbooks = None, []
+    if category in BOOKISH and komga.configured():
+        try:
+            kidx = await komga.index()
+            m = komga.match_in(kidx, items[0]["title"])
+            if m:
+                kseries, kbooks = await komga.series_detail(m["id"])
+        except Exception:
+            pass
+    return _tome_map(items, kseries, kbooks)
+
+
+def _tome_map(items, kseries, kbooks):
+    tomes = {}
+    def slot(n):
+        return tomes.setdefault(n or "?", {"number": n or "?", "physical": [], "komga": None})
+    for it in items:
+        slot(komga.vol_number(it.get("volume")))["physical"].append(
+            {"id": it["id"], "condition": it.get("condition", ""), "quantity": it.get("quantity", 1), "status": it.get("status"),
+             "value": it.get("estimated_value"), "title": it["title"],
+             "cover": (f"/media/covers/{it['cover_local']}" if it.get("cover_local") else it.get("cover_url") or "")})
+    for b in kbooks:
+        slot(b["number"])["komga"] = b
+    def sortkey(t):
+        try:
+            return (0, float(t["number"]))
+        except ValueError:
+            return (1, 0)
+    lst = sorted(tomes.values(), key=sortkey)
+    nums = [float(t["number"]) for t in lst if t["number"] != "?" and float(t["number"]).is_integer()]
+    missing = []
+    if nums:
+        have_phys = {float(t["number"]) for t in lst if t["physical"] and t["number"] != "?"}
+        missing = [str(int(n)) for n in range(1, int(max(nums)) + 1) if float(n) not in have_phys]
+    first = items[0] if items else {}
+    return {
+        "title": (kseries or {}).get("title") or (re.sub(r"(?i)\s*[-–:,]?\s*(tome|t\.|vol\.?|volume)?\s*\d+\s*$", "", first.get("title", "")).strip() or first.get("title", "")),
+        "category": first.get("category", "manga"), "authors": (kseries or {}).get("authors") or first.get("subtitle", ""),
+        "publisher": first.get("publisher", "") or (kseries or {}).get("publisher", ""), "summary": (kseries or {}).get("summary", ""),
+        "komga": kseries, "tomes": lst, "missing_physical": missing,
+        "physical_count": sum(1 for t in lst if t["physical"]), "komga_count": sum(1 for t in lst if t["komga"]),
+        "value": round(sum((p["value"] or 0) * (p["quantity"] or 1) for t in lst for p in t["physical"]), 2),
+        "cover": next((p["cover"] for t in lst for p in t["physical"] if p["cover"]), "") or ((kseries or {}).get("thumb") or ""),
+    }
+
+
+@app.get("/api/komga/status")
+async def komga_status():
+    return await komga.status()
+
+
+@app.get("/api/komga/home")
+async def komga_home():
+    st = await komga.status()
+    if not st.get("ok"):
+        return {"status": st}
+    res = {"status": st}
+    try:
+        res["in_progress"] = await komga.in_progress()
+    except Exception:
+        res["in_progress"] = []
+    try:
+        res["latest"] = await komga.latest_series()
+    except Exception:
+        res["latest"] = []
+    return res
+
+
+@app.get("/api/komga/series")
+async def komga_series(library_id: str = "", search: str = "", page: int = 0, size: int = 60):
+    if not komga.configured():
+        raise HTTPException(400, "Komga non configuré")
+    res = await komga.list_series(library_id, search, page, size)
+    with db.connect() as c:
+        rows = [dict(r) for r in c.execute("SELECT title, volume FROM items WHERE category IN ('manga','bd','livre') AND status IN ('owned','for_sale')")]
+    for s in res["items"]:
+        vols = {komga.vol_number(r["volume"]) for r in rows if komga.same_series(r["title"], s["title"])}
+        s["physical"] = len(vols) if vols else 0
+    return res
+
+
+@app.get("/api/komga/series/{series_id}")
+async def komga_series_detail(series_id: str):
+    s, books = await komga.series_detail(series_id)
+    with db.connect() as c:
+        rows = [db.row_to_dict(r) for r in c.execute(
+            "SELECT * FROM items WHERE category IN ('manga','bd','livre') AND status IN ('owned','for_sale','wishlist')")]
+    items = [r for r in rows if komga.same_series(r["title"], s["title"])]
+    return _tome_map(items, s, books)
+
+
+@app.get("/api/komga/thumb/{kind}/{kid}")
+async def komga_thumb(kind: str, kid: str):
+    data, ctype = await komga.thumbnail(kind, kid)
+    if not data:
+        raise HTTPException(404)
+    return Response(data, media_type=ctype or "image/jpeg", headers={"Cache-Control": "max-age=86400"})
+
+
+# ---------------------------------------------------------------- actions groupées
+@app.post("/api/items/bulk")
+async def bulk(request: Request, bg: BackgroundTasks):
+    body = await request.json()
+    ids = [int(i) for i in body.get("ids", [])][:5000]
+    action = body.get("action")
+    if not ids:
+        return {"ok": True, "n": 0}
+    q = ",".join("?" * len(ids))
+    with db.connect() as c:
+        if action == "delete":
+            for r in c.execute(f"SELECT filename FROM photos WHERE item_id IN ({q})", ids).fetchall():
+                try:
+                    os.remove(os.path.join(db.PHOTOS_DIR, r["filename"]))
+                except OSError:
+                    pass
+            c.execute(f"DELETE FROM items WHERE id IN ({q})", ids)
+        elif action == "update":
+            d = db.clean_item({k: v for k, v in (body.get("data") or {}).items() if k in ("status", "location", "condition", "category", "completeness")})
+            if d:
+                c.execute(f"UPDATE items SET {','.join(f'{k}=?' for k in d)}, updated_at=datetime('now') WHERE id IN ({q})", list(d.values()) + ids)
+    if action == "refresh":
+        async def run():
+            for i in ids:
+                try:
+                    await refresh_item(i)
+                except Exception:
+                    pass
+                await asyncio.sleep(1.2)
+        bg.add_task(run)
+    if action == "enrich":
+        async def run2():
+            for i in ids:
+                try:
+                    await enrich_endpoint(i)
+                except Exception:
+                    pass
+                await asyncio.sleep(1.0)
+        bg.add_task(run2)
+    return {"ok": True, "n": len(ids)}
+
+
+# ---------------------------------------------------------------- réglages
+@app.get("/api/settings")
+async def get_settings():
+    return {"settings": config.public()}
+
+
+@app.put("/api/settings")
+async def put_settings(request: Request):
+    body = await request.json()
+    config.set_many(body.get("values", {}))
+    komga.reset()
+    providers._ebay_token.update(value=None, exp=0)
+    r = JSONResponse({"settings": config.public(), "komga": await komga.status()})
+    if "APP_PASSWORD" in body.get("values", {}) and cfg("APP_PASSWORD"):
+        r.set_cookie("cm_auth", _token(), max_age=3600 * 24 * 180, httponly=True, samesite="lax")
+    return r
+
+
+# ---------------------------------------------------------------- liseuse Komga (passe par CollecMaison : rien à exposer)
+@app.get("/api/komga/books/{book_id}")
+async def komga_book(book_id: str):
+    b = await komga.get(f"/api/v1/books/{book_id}", ttl=5)
+    pages = await komga.get(f"/api/v1/books/{book_id}/pages", ttl=600)
+    out = komga.fmt_book(b)
+    out["pages_info"] = [{"n": p.get("number"), "w": p.get("width"), "h": p.get("height")} for p in pages]
+    out["media_type"] = (b.get("media") or {}).get("mediaProfile") or (b.get("media") or {}).get("mediaType", "")
+    for rel in ("previous", "next"):
+        try:
+            nb = await komga.get(f"/api/v1/books/{book_id}/{rel}", ttl=60)
+            out[rel] = {"id": nb["id"], "number": komga.vol_number((nb.get("metadata") or {}).get("number"))}
+        except Exception:
+            out[rel] = None
+    try:
+        s = await komga.get(f"/api/v1/series/{b['seriesId']}", ttl=60)
+        out["series_title"] = (s.get("metadata") or {}).get("title") or s.get("name")
+        out["reading_direction"] = (s.get("metadata") or {}).get("readingDirection", "")
+    except Exception:
+        pass
+    return out
+
+
+@app.get("/api/komga/books/{book_id}/pages/{n}")
+async def komga_page(book_id: str, n: int):
+    if not re.fullmatch(r"[\w-]+", book_id):
+        raise HTTPException(400)
+    async with komga.client() as c:
+        r = await c.get(f"/api/v1/books/{book_id}/pages/{n}", headers={"Accept": "image/jpeg,image/png,image/webp,image/*"})
+    if r.status_code != 200:
+        raise HTTPException(r.status_code)
+    return Response(r.content, media_type=r.headers.get("content-type", "image/jpeg"), headers={"Cache-Control": "private, max-age=86400"})
+
+
+@app.post("/api/komga/books/{book_id}/progress")
+async def komga_progress(book_id: str, request: Request):
+    body = await request.json()
+    async with komga.client() as c:
+        r = await c.patch(f"/api/v1/books/{book_id}/read-progress", json={"page": int(body.get("page", 1)), "completed": bool(body.get("completed", False))})
+    komga._json_cache.clear()
+    return {"ok": r.status_code < 300}

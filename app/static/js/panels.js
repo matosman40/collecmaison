@@ -58,6 +58,7 @@ function run(img, rtl) {
   if (boxes.length < 2 && gutN > N * 0.03 && gutN < N * 0.85) boxes = islands(gut, w, h).flatMap((b) => refine(b, gut, w, h, 0));
   if (boxes.length < 2) boxes = xycut(gray, dark ? 10 : 245, w, h);
   boxes = clean(boxes, w, h);
+  boxes = clean(boxes.flatMap((b) => splitBig(b, ink0, w, h, 0)), w, h);
   if (boxes.length < 2 || boxes.length > 14) return [];
   const ordered = order(boxes, rtl, w, h);
   const pad = 0.006;
@@ -173,6 +174,44 @@ function slanted(r, gut, w, h) {
       res.push({ x0: r.x0 + bx0, y0: r.y0 + by0, x1: r.x0 + bx1 + 1, y1: r.y0 + by1 + 1, n, slant: 1 });
   }
   return res.length >= 2 ? res : [];
+}
+
+// Filet de sécurité : une « case » qui en contient en fait plusieurs est recoupée le long d'une bande blanche
+// qui la traverse de part en part, sans toucher de cadre aux deux bouts (le blanc d'un ciel, lui, est fermé
+// à gauche et à droite par le trait de la case).
+function splitBig(b, ink, w, h, depth) {
+  const bw = Math.round(b.x1 - b.x0), bh = Math.round(b.y1 - b.y0);
+  if (depth > 4 || bw * bh < w * h * 0.12 || bw < 20 || bh < 20) return [b];
+  const x0 = Math.max(0, Math.round(b.x0)), y0 = Math.max(0, Math.round(b.y0));
+  const x1 = Math.min(w, Math.round(b.x1)), y1 = Math.min(h, Math.round(b.y1));
+  for (const horiz of [true, false]) {
+    const len = horiz ? y1 - y0 : x1 - x0, span = horiz ? x1 - x0 : y1 - y0;
+    const at = (i, j) => (horiz ? ink[(y0 + i) * w + x0 + j] : ink[(y0 + j) * w + x0 + i]);
+    const edge = Math.max(3, Math.round(span * 0.03));
+    const empty = new Uint8Array(len);
+    for (let i = 0; i < len; i++) {
+      let c = 0, ends = 0;
+      for (let j = 0; j < span; j++) { const v = at(i, j); c += v; if (v && (j < edge || j >= span - edge)) ends++; }
+      empty[i] = c / span < 0.025 && ends === 0 ? 1 : 0;
+    }
+    const minGap = Math.max(2, Math.round((horiz ? h : w) * 0.004)), minPart = (horiz ? h : w) * 0.1;
+    let best = null;
+    for (let i = 0, st = -1; i <= len; i++) {
+      if (i < len && empty[i]) { if (st < 0) st = i; continue; }
+      if (st >= 0 && i - st >= minGap && st >= minPart && len - i >= minPart) {
+        const mid = Math.abs((st + i) / 2 - len / 2);
+        if (!best || mid < best[2]) best = [st, i, mid];
+      }
+      st = -1;
+    }
+    if (best) {
+      const [a, c] = best;
+      const A = horiz ? { ...b, y1: y0 + a } : { ...b, x1: x0 + a }, B = horiz ? { ...b, y0: y0 + c } : { ...b, x0: x0 + c };
+      A.n = b.n / 2; B.n = b.n / 2;
+      return [...splitBig(A, ink, w, h, depth + 1), ...splitBig(B, ink, w, h, depth + 1)];
+    }
+  }
+  return [b];
 }
 
 // dilatation carrée rapide (deux passes séparables)

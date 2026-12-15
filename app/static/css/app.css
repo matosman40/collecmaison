@@ -550,3 +550,9 @@ body.reading main { padding: 0; max-width: none; }
 @media (max-width: 480px) { #tabs button { font-size: 12px; padding-left: 4px; padding-right: 4px; } #tabs button svg { display: none; } }
 .sh-meta select.input { width: auto; flex: 0 0 auto; }
 .sh-meta .input.sh-v { flex: 0 0 70px; }
+/* carte des cases détectées (lecture vignette par vignette) */
+.reader .pmap { position: absolute; inset: 0; z-index: 4; }
+.pmap .pm { position: absolute; border: 2.5px solid rgba(232,185,95,.95); background: rgba(232,185,95,.10); border-radius: 6px; cursor: pointer; padding: 0; transition: background .15s; }
+.pmap .pm:hover, .pmap .pm.on { background: rgba(232,185,95,.28); }
+.pmap .pm span { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); min-width: 34px; height: 34px; border-radius: 50%; background: var(--gold); color: #1c1307; font: 800 16px var(--sans); display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 14px rgba(0,0,0,.5); }
+.pmap .pm-none { position: absolute; left: 50%; bottom: 90px; transform: translateX(-50%); background: rgba(0,0,0,.8); color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 14px; }

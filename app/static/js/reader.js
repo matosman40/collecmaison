@@ -30,10 +30,11 @@ export async function viewReader(bookId) {
   const info = (n) => b.pages_info.find((p) => p.n === n) || {};
   const tall = b.pages_info.slice(0, 6).filter((p) => p.w && p.h && p.h / p.w > 2.2).length >= 3;
   const auto = /RIGHT_TO_LEFT/.test(b.reading_direction || "") ? "rtl" : /WEBTOON/.test(b.reading_direction || "") || tall ? "webtoon"
-    : /VERTICAL/.test(b.reading_direction || "") ? "vertical" : /LEFT_TO_RIGHT/.test(b.reading_direction || "") ? "ltr" : "rtl";
+    : /VERTICAL/.test(b.reading_direction || "") ? "vertical" : /LEFT_TO_RIGHT/.test(b.reading_direction || "") ? "ltr" : (R0_mode(b) || "ltr");
   const all = load();
   const R0 = b.reading || {};
-  const P = { mode: R0.mode || auto, double: !!R0.double, panels: !!R0.panels, overview: false, fit: "screen", ...(all.default || {}) };
+  function R0_mode(bb) { return (bb.reading || {}).mode || ""; }
+  const P = { mode: R0.mode || auto, double: !!R0.double, panels: !!R0.panels, pdir: R0.pdir || "auto", overview: false, fit: "screen", ...(all.default || {}) };
   // par défaut on va directement à la 1re case ; la vue « page entière d'abord » seulement si choisie explicitement
   if (!(all.default && all.default.ovSet)) P.overview = false;
   let scope = R0.scope && R0.scope !== "auto" ? R0.scope : "series";
@@ -42,7 +43,7 @@ export async function viewReader(bookId) {
   const persistDevice = () => { all.default = { ...(all.default || {}), fit: P.fit, overview: P.overview }; saveAll(all); };
   const persist = () => {
     persistDevice();
-    api("/api/reading-prefs", { method: "PUT", body: { scope, key: scopeKey(scope), prefs: { mode: P.mode, panels: P.panels, double: P.double } } }).catch(() => {});
+    api("/api/reading-prefs", { method: "PUT", body: { scope, key: scopeKey(scope), prefs: { mode: P.mode, panels: P.panels, double: P.double, pdir: P.pdir } } }).catch(() => {});
   };
 
   let page = b.completed || !b.page ? 1 : Math.min(b.page, total);
@@ -53,16 +54,18 @@ export async function viewReader(bookId) {
   const R = $(".reader", v);
   R.innerHTML = `
     <div class="stage" id="stage"></div><div class="scroll hidden" id="scroll"></div>
-    <div class="pv hidden" id="pv"><img id="pvimg" alt=""><div class="pmask" id="pmask"></div></div>
+    <div class="pv hidden" id="pv"><img id="pvimg" alt=""><div class="pmask" id="pmask"></div></div><div class="pmap hidden" id="pmap"></div>
     <div class="zone l" data-z="l"></div><div class="zone c" data-z="c"></div><div class="zone r" data-z="r"></div>
     <button class="narrow l" id="ar-l" aria-label="Précédent"></button><button class="narrow r" id="ar-r" aria-label="Suivant"></button>
     <div class="dirhint" id="dirhint">➜</div>
     <div class="ui top"><button class="ibtn" id="r-back">${ic("back", 'style="width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2"')}</button>
       <div class="ttl"><b>${esc(b.series_title || b.title)}</b><span>Tome ${esc(b.number || "?")}</span></div>
-      <button class="ibtn" id="r-full" title="Plein écran">⛶</button><button class="ibtn" id="r-panels" title="Vignette par vignette" style="width:auto;padding:0 12px;font-weight:650;font-size:13.5px">▦ Vignettes</button><button class="ibtn" id="r-set" title="Mode de lecture">Aa</button></div>
+      <button class="ibtn" id="r-full" title="Plein écran">⛶</button><button class="ibtn" id="r-map" title="Voir les cases détectées" style="display:none">🔢</button><button class="ibtn" id="r-panels" title="Vignette par vignette" style="width:auto;padding:0 12px;font-weight:650;font-size:13.5px">▦ Vignettes</button><button class="ibtn" id="r-set" title="Mode de lecture">Aa</button></div>
     <div class="ui bot"><div class="pgline"><span id="r-pg"></span><span id="r-mode-l"></span></div><input type="range" min="1" max="${total}" value="${page}" id="r-range"></div>`;
   const stage = $("#stage", R), scroll = $("#scroll", R), pv = $("#pv", R), pvimg = $("#pvimg", R), pmask = $("#pmask", R);
   const rtl = () => P.mode === "rtl";
+  // sens des cases : suit le mode de lecture, sauf choix explicite (une BD lue « à la japonaise » ou l'inverse)
+  const prtl = () => (P.pdir === "auto" ? rtl() : P.pdir === "rtl");
   const isDouble = () => P.double && !P.panels && ["rtl", "ltr"].includes(P.mode) && innerWidth > innerHeight;
 
   const save = (n) => { clearTimeout(saveT); saveT = setTimeout(() => api(`/api/komga/books/${bookId}/progress`, { method: "POST", body: { page: n, completed: n >= total } }).catch(() => {}), 800); };
@@ -160,7 +163,7 @@ export async function viewReader(bookId) {
     const src = url(page);
     const ready = () => {
       Object.assign(pvimg.style, { width: `${pvimg.naturalWidth}px`, height: `${pvimg.naturalHeight}px` });
-      panels = detectPanels(pvimg, rtl(), `${bookId}:${page}`);
+      panels = detectPanels(pvimg, prtl(), `${bookId}:${page}`);
       if (!panels.length) panelIdx = -1;
       else if (atEnd) panelIdx = panels.length - 1;
       else panelIdx = P.overview ? -1 : 0;
@@ -172,7 +175,23 @@ export async function viewReader(bookId) {
     if (pvimg.getAttribute("src") === src && pvimg.complete) ready();
     else { pvimg.onload = ready; pvimg.src = src; }
   }
+  // carte : la page entière avec ses cases numérotées ; toucher une case pour y aller
+  let mapOn = false;
+  function showMap(on) {
+    mapOn = on;
+    const m = $("#pmap", R);
+    if (!on) { m.classList.add("hidden"); m.innerHTML = ""; fitTo(panelIdx >= 0 ? panels[panelIdx] : whole()); return; }
+    const W = innerWidth, H = innerHeight, pad = Math.min(W, H) * 0.03, r = whole();
+    const s = Math.min((W - 2 * pad) / r.w, (H - 2 * pad) / r.h);
+    const tx = W / 2 - (r.w / 2) * s, ty = H / 2 - (r.h / 2) * s;
+    fitTo(r);
+    m.innerHTML = panels.length ? panels.map((p, i) => `<button class="pm ${i === panelIdx ? "on" : ""}" data-i="${i}" style="left:${tx + p.x * s}px;top:${ty + p.y * s}px;width:${p.w * s}px;height:${p.h * s}px"><span>${i + 1}</span></button>`).join("")
+      : `<div class="pm-none">Aucune case détectée sur cette page : elle s'affiche en entier.</div>`;
+    m.classList.remove("hidden");
+    $$(".pm", m).forEach((bt) => (bt.onclick = (e) => { e.stopPropagation(); panelIdx = +bt.dataset.i; showMap(false); label(); showHint(panels[panelIdx], panels[panelIdx + 1]); }));
+  }
   function stepPanel(d) {
+    if (mapOn) showMap(false);
     const ni = panelIdx + d;
     if (panels.length && ni >= (P.overview ? -1 : 0) && ni < panels.length) {
       panelIdx = ni; fitTo(panelIdx >= 0 ? panels[panelIdx] : whole()); label();
@@ -197,6 +216,8 @@ export async function viewReader(bookId) {
   }
 
   function render() {
+    const mb = $("#r-map", R); if (mb) mb.style.display = P.panels && P.mode !== "webtoon" ? "" : "none";
+    if (mapOn) showMap(false);
     scroll.classList.add("hidden"); scroll.innerHTML = ""; pv.classList.add("hidden"); stage.classList.remove("hidden");
     $$(".zone", R).forEach((z) => z.classList.remove("hidden"));
     R.dataset.mode = P.mode;
@@ -252,12 +273,15 @@ export async function viewReader(bookId) {
   };
   const onFs = () => { $("#r-full", R).classList.toggle("on", isFs()); setTimeout(onResize, 120); };
   document.addEventListener("fullscreenchange", onFs); document.addEventListener("webkitfullscreenchange", onFs);
+  $("#r-map", R).onclick = (e) => { e.stopPropagation(); if (!P.panels) return; showMap(!mapOn); };
   $("#r-panels", R).onclick = () => { P.panels = !P.panels; persist(); toast(P.panels ? "Lecture vignette par vignette" : "Lecture page par page"); render(); };
   $("#r-set", R).onclick = () => {
     const sh = sheet(`<h2>Mode de lecture</h2>
       <div class="list" id="m-list">${MODES.map((m) => `<div class="li mode-li ${P.mode === m.id ? "on" : ""}" data-m="${m.id}"><div class="ph">${{ rtl: "⬅", ltr: "➡", vertical: "⬇", webtoon: "📜" }[m.id]}</div><div class="tx"><b>${m.label}${m.id === auto ? ' <span class="badge sky">conseillé</span>' : ""}</b><span>${m.desc}</span></div></div>`).join("")}</div>
       <div class="h3" style="margin-top:18px">Options</div>
       <div class="switch-line" data-o="panels"><span class="switch ${P.panels ? "on" : ""}"></span><span><b style="color:var(--text)">Vignette par vignette</b><br>Les cases sont détectées et agrandies une à une, dans le sens de lecture</span></div>
+      <div class="h3" style="margin-top:12px">Ordre des cases</div>
+      <div class="seg full" id="pdir">${[["auto", "Auto (selon le mode)"], ["ltr", "➡ BD : gauche → droite"], ["rtl", "⬅ Manga : droite → gauche"]].map(([k, l]) => `<button data-d="${k}" class="${P.pdir === k ? "on" : ""}" style="font-size:12.5px;white-space:normal">${l}</button>`).join("")}</div>
       <div class="switch-line" data-o="overview"><span class="switch ${P.overview ? "on" : ""}"></span><span>Montrer d'abord la page entière avant ses cases</span></div>
       <div class="switch-line" data-o="double"><span class="switch ${P.double ? "on" : ""}"></span><span>Double page (téléphone à l'horizontale ou ordinateur)</span></div>
       <div class="h3" style="margin-top:14px">Ajustement</div>
@@ -270,6 +294,7 @@ export async function viewReader(bookId) {
     $("#scope", sh).onclick = (e) => { const bt = e.target.closest("button"); if (!bt) return; scope = bt.dataset.s; $$("#scope button", sh).forEach((x) => x.classList.toggle("on", x === bt)); persist(); toast("Réglage appliqué à " + bt.textContent); };
     $("#m-list", sh).onclick = (e) => { const li = e.target.closest(".mode-li"); if (!li) return; P.mode = li.dataset.m; persist(); closeSheet(); render(); };
     $$(".switch-line", sh).forEach((l) => (l.onclick = () => { const k = l.dataset.o; P[k] = !P[k]; $(".switch", l).classList.toggle("on", P[k]); if (k === "overview") { all.default = { ...(all.default || {}), ovSet: true }; persistDevice(); } else persist(); render(); }));
+    $("#pdir", sh).onclick = (e) => { const bt = e.target.closest("button"); if (!bt) return; P.pdir = bt.dataset.d; $$("#pdir button", sh).forEach((x) => x.classList.toggle("on", x === bt)); persist(); render(); };
     $("#fit", sh).onclick = (e) => { const bt = e.target.closest("button"); if (!bt) return; P.fit = bt.dataset.f; $$("#fit button", sh).forEach((x) => x.classList.toggle("on", x === bt)); persistDevice(); render(); };
   };
   setUi(true);

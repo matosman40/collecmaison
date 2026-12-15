@@ -23,7 +23,7 @@ from . import cards, catalog, config, db, enrich, komga, providers, tunnel
 from .config import get as cfg
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
-VERSION = "2.11.1"
+VERSION = "2.12.0"
 BUILD = os.environ.get("BUILD_SHA", "")[:7]
 BUILD_DATE = os.environ.get("BUILD_DATE", "")  # ex : 2026-12-15T13:20 (heure de Paris), posé par GitHub Actions
 
@@ -1041,6 +1041,15 @@ async def komga_book(book_id: str):
         out["reading_direction"] = (s.get("metadata") or {}).get("readingDirection", "")
         out["library_id"] = s.get("libraryId", "")
         out["series_path"] = s.get("url", "")
+        md = s.get("metadata") or {}
+        out["series_hint"] = " ".join([md.get("publisher", ""), md.get("language", ""), " ".join(md.get("genres") or []), " ".join(md.get("tags") or [])]).lower()
+        try:  # la même série dans la collection papier dit si c'est un manga ou une BD
+            k = komga.norm(out["series_title"])
+            with db.connect() as cx:
+                cats = {r["category"] for r in cx.execute("SELECT category, title FROM items WHERE category IN ('manga','bd')") if komga.same_series(r["title"], out["series_title"]) or komga.norm(r["title"]) == k}
+            out["paper_category"] = "manga" if "manga" in cats else "bd" if "bd" in cats else ""
+        except Exception:
+            out["paper_category"] = ""
         st = await komga.status()
         out["library_name"] = next((l["name"] for l in st.get("libraries", []) if l["id"] == out["library_id"]), "")
     except Exception:
@@ -1067,13 +1076,18 @@ def resolve_reading(b: dict) -> dict:
     sid, lib, path = b.get("series_id"), b.get("library_id"), _norm_path(b.get("series_path"))
     rd = b.get("reading_direction") or ""
     hint = f"{b.get('library_name', '')} {path}".lower()
+    meta = b.get("series_hint", "")
+    BD_PUB = ("dargaud", "dupuis", "lombard", "casterman", "albert rené", "albert rene", "soleil", "bamboo", "fluide glacial", "futuropolis", "humanoïdes", "humanoides", "marvel", "dc comics", "urban comics", "hachette")
+    MANGA_PUB = ("kana", "pika", "ki-oon", "kioon", "kurokawa", "kazé", "kaze", "tonkam", "akata", "doki-doki", "meian", "mangetsu", "noeve", "shueisha", "kodansha", "shogakukan")
     mode = ("rtl" if "RIGHT_TO_LEFT" in rd else "webtoon" if "WEBTOON" in rd else "vertical" if "VERTICAL" in rd else "ltr" if "LEFT_TO_RIGHT" in rd
-            else "webtoon" if any(k in hint for k in ("webtoon", "manhwa", "scan vertical")) else "ltr" if any(k in hint for k in ("/bd", " bd", "comic", "franco", "européen"))
+            else "webtoon" if any(k in hint for k in ("webtoon", "manhwa", "scan vertical")) or "webtoon" in meta
+            else "rtl" if b.get("paper_category") == "manga" or any(k in meta for k in MANGA_PUB) or " ja" in f" {meta}" or "manga" in meta
+            else "ltr" if b.get("paper_category") == "bd" or any(k in meta for k in BD_PUB) or any(k in hint for k in ("/bd", " bd", "bande", "comic", "franco", "européen", "europeen", "album"))
             else "rtl" if any(k in hint for k in ("manga", "scan", "japon")) else "")
     out = {"scope": "auto", "scope_label": "automatique"}
     if mode:
         out["mode"] = mode
-    clean = lambda d: {k: v for k, v in (d or {}).items() if k in ("mode", "panels", "double") and v is not None}
+    clean = lambda d: {k: v for k, v in (d or {}).items() if k in ("mode", "panels", "double", "pdir") and v is not None}
     if lib and lib in P.get("libraries", {}):
         out.update(clean(P["libraries"][lib]), scope="library", scope_label=f"la bibliothèque « {b.get('library_name') or lib} »")
     rules = [r for r in P.get("paths", []) if (pre := _norm_path(r.get("prefix"))) and (path == pre or path.startswith(pre + "/"))]

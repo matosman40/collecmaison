@@ -21,7 +21,7 @@ from . import cards, catalog, config, db, enrich, komga, providers, tunnel
 from .config import get as cfg
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
-VERSION = "2.5.0"
+VERSION = "2.5.1"
 BUILD = os.environ.get("BUILD_SHA", "")[:7]
 
 app = FastAPI(title="CollecMaison", version=VERSION)
@@ -37,6 +37,16 @@ def _token():
 
 
 PUBLIC = ("/login", "/static/", "/manifest.webmanifest", "/sw.js", "/api/health")
+
+
+@app.middleware("http")
+async def no_stale_ui(request: Request, call_next):
+    """L'interface est toujours revérifiée : après une mise à jour, le navigateur ne garde pas d'anciens fichiers."""
+    resp = await call_next(request)
+    p = request.url.path
+    if p.startswith("/static/js/") or p.startswith("/static/css/") or p in ("/", "/sw.js", "/manifest.webmanifest"):
+        resp.headers["Cache-Control"] = "no-cache"
+    return resp
 
 
 @app.middleware("http")
@@ -998,3 +1008,21 @@ async def decode_barcode(file: UploadFile = File(...)):
         if codes:
             break
     return {"codes": codes}
+
+
+_upd = {"t": 0, "sha": ""}
+
+
+@app.get("/api/update-check")
+async def update_check():
+    """Compare la version qui tourne avec la dernière publiée sur GitHub."""
+    if time.time() - _upd["t"] > 1800:
+        try:
+            async with httpx.AsyncClient(timeout=8) as c:
+                r = await c.get("https://api.github.com/repos/matosman40/collecmaison/commits/main", headers={"Accept": "application/vnd.github+json", "User-Agent": "CollecMaison"})
+                if r.status_code == 200:
+                    _upd.update(t=time.time(), sha=r.json().get("sha", "")[:7])
+        except Exception:
+            pass
+    latest = _upd["sha"]
+    return {"current": BUILD, "latest": latest, "version": VERSION, "update": bool(BUILD and latest and BUILD != latest)}

@@ -48,5 +48,12 @@ async function route() {
   addEventListener("hashchange", route);
   addEventListener("cm:changed", invalidateLibrary);
   route();
+  // nouvelle version publiée sur GitHub mais pas encore installée sur le serveur ?
+  setTimeout(async () => {
+    try {
+      const u = await api("/api/update-check");
+      if (u.update) { S.update = u; $("#btn-set").insertAdjacentHTML("beforeend", '<span style="position:absolute;top:6px;right:6px;width:9px;height:9px;border-radius:50%;background:var(--red)"></span>'); $("#btn-set").style.position = "relative"; }
+    } catch (e) {}
+  }, 2500);
   if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("/sw.js").catch(() => {});
 })();

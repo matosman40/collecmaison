@@ -1,5 +1,5 @@
 // Scanner : code-barres, recherche par titre, cartes à collectionner — prix, revente, ajout
-import { $, $$, S, api, esc, eur, toast, sheet, closeSheet, ic, cat, condsFor, condLabel, coefFor, pickerHTML, bindPicker, linksHTML, quickLinks,
+import { openPhoneSheet, $, $$, S, api, esc, eur, toast, sheet, closeSheet, ic, cat, condsFor, condLabel, coefFor, pickerHTML, bindPicker, linksHTML, quickLinks,
   searchQueryFor, verdictHTML, trioHTML, resale, nowStamp, round2, statusLabel, view } from "./core.js";
 import { openItemSheet } from "./item.js";
 
@@ -64,7 +64,7 @@ async function loadRecent() {
 }
 
 async function startCamera() {
-  if (!window.isSecureContext) return toast("La caméra demande une adresse https : ouvre l'appli par ton lien Cloudflare");
+  if (!window.isSecureContext) { toast("La caméra demande une adresse https : ouvre l'appli avec ce lien"); return openPhoneSheet(); }
   try {
     await stopCamera();
     const F = window.Html5QrcodeSupportedFormats;

@@ -69,6 +69,7 @@ const P = {
   camera: '<path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/>',
   cards: '<rect x="3" y="5" width="11" height="15" rx="2"/><path d="M17 4l3.6 1.2a1 1 0 0 1 .6 1.3L17 19"/>',
   type: '<path d="M4 7V4h16v3M9 20h6M12 4v16"/>',
+  phone: '<rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/>',
 };
 export const ic = (name, extra = "") => `<svg viewBox="0 0 24 24" ${extra}>${P[name] || ""}</svg>`;
 
@@ -203,3 +204,29 @@ export async function shrink(file) {
   } catch (e) { return file; }
 }
 export const debounce = (fn, ms = 250) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+
+// ------------------------------------------------------------ accès depuis le téléphone (tunnel Cloudflare)
+export function qrDataURL(text) {
+  try { const q = window.qrcode(0, "M"); q.addData(text); q.make(); return q.createDataURL(7, 14); } catch (e) { return ""; }
+}
+export async function phoneAccessHTML() {
+  const t = await api("/api/tunnel").catch(() => ({ error: "?" }));
+  if (!t.url) return `<p class="muted" style="margin:0">${esc(t.error || "Pas encore d'adresse.")}</p>`;
+  return `<div style="display:grid;grid-template-columns:auto 1fr;gap:18px;align-items:center">
+    <img src="${qrDataURL(t.url)}" alt="QR code" style="width:150px;height:150px;border-radius:14px;background:#fff;padding:6px">
+    <div><div class="h3" style="margin-bottom:6px">Ton adresse${t.kind === "quick" ? " (tunnel gratuit)" : ""}</div>
+      <a href="${esc(t.url)}" target="_blank" rel="noopener" style="font-weight:650;word-break:break-all;font-size:15px">${esc(t.url)}</a>
+      <div class="row" style="margin-top:12px"><button class="btn sm" id="copy-url" data-url="${esc(t.url)}">Copier le lien</button></div>
+      <p class="muted" style="font-size:12.5px;margin:10px 0 0">Scanne le QR code avec ton téléphone, puis « Ajouter à l'écran d'accueil ».
+      ${t.kind === "quick" ? "Cette adresse change si le serveur ou le conteneur redémarre : reviens ici pour la nouvelle." : ""}</p></div></div>`;
+}
+export function bindCopy(root) {
+  const b = $("#copy-url", root); if (!b) return;
+  b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.url); toast("Lien copié"); } catch (e) { prompt("Copie ce lien :", b.dataset.url); } };
+}
+export async function openPhoneSheet() {
+  const sh = sheet(`<h2>Ouvrir sur le téléphone</h2><div id="pa"><div class="spinner"></div></div>
+    <p class="muted" style="font-size:12.5px;margin-top:16px">Mets un mot de passe dans ⚙ Réglages : avec ce lien, l'appli est accessible depuis Internet.</p>`);
+  $("#pa", sh).innerHTML = await phoneAccessHTML();
+  bindCopy(sh);
+}

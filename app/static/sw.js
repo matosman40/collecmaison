@@ -1,5 +1,5 @@
 // Service worker : rend l'appli installable et garde l'interface en cache (jamais les données).
-const CACHE = "collecmaison-v2";
+const CACHE = "collecmaison-v3";
 const SHELL = ["/", "/static/css/app.css?v=2", "/static/js/main.js?v=2", "/static/js/core.js", "/static/js/library.js", "/static/js/item.js", "/static/js/scan.js",
   "/static/js/reading.js", "/static/js/pages.js", "/static/vendor/html5-qrcode.min.js", "/static/icon-192.png", "/static/fonts/inter.woff2", "/static/fonts/fraunces.woff2"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).catch(() => {})); self.skipWaiting(); });

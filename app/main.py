@@ -17,7 +17,7 @@ from fastapi import BackgroundTasks, FastAPI, File, HTTPException, Request, Uplo
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import cards, catalog, config, db, enrich, komga, providers
+from . import cards, catalog, config, db, enrich, komga, providers, tunnel
 from .config import get as cfg
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
@@ -921,3 +921,8 @@ async def komga_progress(book_id: str, request: Request):
         r = await c.patch(f"/api/v1/books/{book_id}/read-progress", json={"page": int(body.get("page", 1)), "completed": bool(body.get("completed", False))})
     komga._json_cache.clear()
     return {"ok": r.status_code < 300}
+
+
+@app.get("/api/tunnel")
+async def tunnel_status():
+    return await tunnel.status()

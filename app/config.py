@@ -6,6 +6,7 @@ from . import db
 SETTINGS = [
     # clé, libellé, secret ?, groupe, aide
     ("APP_PASSWORD", "Mot de passe de l'appli", True, "Sécurité", "Laisse vide pour ne pas demander de mot de passe (déconseillé si l'appli est accessible par Cloudflare)."),
+    ("PUBLIC_URL", "Adresse fixe (si tu as un domaine)", False, "Accès à distance", "Laisse vide : l'adresse gratuite du tunnel Cloudflare est trouvée toute seule."),
     ("KOMGA_URL", "Adresse de Komga (réseau local)", False, "Komga", "Vue depuis le conteneur, ex : http://192.168.1.20:25600"),
     ("KOMGA_PUBLIC_URL", "Adresse publique de Komga (facultatif)", False, "Komga", "Seulement pour le bouton « Ouvrir dans Komga ». La lecture passe par CollecMaison."),
     ("KOMGA_API_KEY", "Clé API Komga", True, "Komga", "Komga → Mon compte → Clés API."),

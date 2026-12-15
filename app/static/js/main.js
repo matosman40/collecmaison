@@ -1,5 +1,5 @@
 // CollecMaison — point d'entrée et navigation
-import { $, $$, S, api, closeSheet, ic, view, esc } from "./core.js";
+import { $, $$, S, api, closeSheet, ic, view, esc, openPhoneSheet } from "./core.js";
 import { viewLibrary, invalidateLibrary, closePick } from "./library.js";
 import { viewItem, openItemSheet } from "./item.js";
 import { viewScan, stopCamera } from "./scan.js";
@@ -14,6 +14,8 @@ function buildChrome() {
     : `<a href="#/${k}" data-v="${k}">${ic(i)}<span class="lb">${l}</span></a>`).join("");
   $("#btn-set").innerHTML = ic("gear", 'style="width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.7"');
   $("#btn-add").innerHTML = ic("plus", 'style="width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:2"');
+  $("#btn-phone").innerHTML = ic("phone", 'style="width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.7"');
+  $("#btn-phone").onclick = openPhoneSheet;
   $("#btn-add").onclick = () => openItemSheet({ category: "livre", condition: "bon" });
 }
 

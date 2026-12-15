@@ -1,5 +1,5 @@
 // Valeur & statistiques, envies, réglages
-import { $, $$, S, api, esc, eur, toast, cat, condLabel, coverSrc, chartSVG, view } from "./core.js";
+import { $, $$, S, api, esc, eur, toast, cat, condLabel, coverSrc, chartSVG, view, phoneAccessHTML, bindCopy } from "./core.js";
 import { bookHTML, pickBook } from "./library.js";
 
 let poll;
@@ -51,12 +51,14 @@ export async function viewSettings() {
   const groups = [...new Set(settings.map((s) => s.group))];
   const ks = await api("/api/komga/status").catch(() => ({}));
   v.innerHTML = `<div class="page-head"><div><h1>Réglages</h1><div class="sub">Tout est gratuit. Les clés restent sur ton serveur.</div></div></div>
+    <div class="panel"><h3>📱 Accès depuis le téléphone</h3><div id="pa"><div class="spinner"></div></div></div>
     <form id="sf">${groups.map((g) => `<div class="panel"><h3>${esc(g)}${g === "Komga" ? ` · <span class="${ks.ok ? "ok" : "ko"}" style="text-transform:none;letter-spacing:0">${ks.ok ? `✓ relié (${(ks.libraries || []).length} bibliothèque${(ks.libraries || []).length > 1 ? "s" : ""})` : ks.configured ? "✗ ne répond pas" : "non configuré"}</span>` : ""}</h3>
       <div class="form">${settings.filter((s) => s.group === g).map((s) => `<div class="field ${s.help && s.help.length > 60 ? "full" : ""}"><label>${esc(s.label)}${s.set ? ' <span class="ok">✓</span>' : ""}</label>
         <input class="input" name="${s.key}" ${s.secret ? 'type="password" autocomplete="new-password"' : ""} value="${esc(s.value)}" placeholder="${s.from_env ? "défini dans docker-compose" : ""}">
         ${s.help ? `<div class="help">${esc(s.help)}</div>` : ""}</div>`).join("")}</div></div>`).join("")}
       <div class="btns" style="position:sticky;bottom:calc(var(--nav-h) + var(--safe-b) + 8px)"><button class="btn primary">Enregistrer</button></div></form>
     <div class="panel" style="margin-top:14px"><h3>À propos</h3><p class="muted" style="margin:0;font-size:14px">CollecMaison v${esc(S.meta.version)} · <a href="https://github.com/matosman40/collecmaison" target="_blank">github.com/matosman40/collecmaison</a>${S.meta.auth ? ` · <a href="/logout">Se déconnecter</a>` : ""}</p></div>`;
+  phoneAccessHTML().then((h) => { const el = $("#pa"); if (el) { el.innerHTML = h; bindCopy(el); } });
   $("#sf").onsubmit = async (e) => {
     e.preventDefault();
     const values = Object.fromEntries($$("#sf input").map((i) => [i.name, i.value]));

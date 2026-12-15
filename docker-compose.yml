@@ -1,21 +1,39 @@
 # CollecMaison — à installer dans CasaOS : App Store → « Installer une application personnalisée » → Importer ce fichier.
 # Les clés (eBay, Discogs, Komga…) se règlent ensuite directement dans l'appli : roue dentée ⚙ → Réglages.
+# Le 2e conteneur ouvre un tunnel Cloudflare gratuit (sans compte, sans domaine, sans port à ouvrir sur la box) :
+# l'appli affiche son adresse https et un QR code dans ⚙ Réglages → « Accès depuis le téléphone ».
 name: collecmaison
 services:
   collecmaison:
     container_name: collecmaison
     image: ghcr.io/matosman40/collecmaison:latest
     restart: unless-stopped
+    # réseau commun aux deux conteneurs : sans lui ils ne se trouvent pas par leur nom
+    networks:
+      - collecmaison
     ports:
       - "8095:8095"
     environment:
       TZ: Europe/Paris
-      # Tout est aussi réglable dans l'appli (⚙ Réglages). Ce qui est mis ici sert de valeur par défaut.
-      APP_PASSWORD: ""
-      KOMGA_URL: ""          # ex : http://192.168.1.20:25600
-      KOMGA_API_KEY: ""
+      TUNNEL_METRICS: http://cloudflared:2000        # pour lire l'adresse publique du tunnel
     volumes:
       - /DATA/AppData/collecmaison:/data
+  cloudflared:
+    container_name: collecmaison-tunnel
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    # un seul mot : CasaOS passe une commande à plusieurs mots en un seul argument
+    command: tunnel
+    environment:
+      TUNNEL_URL: http://collecmaison:8095           # ce que le tunnel rend public
+      TUNNEL_METRICS: 0.0.0.0:2000                   # là où CollecMaison lit l'adresse publique
+    networks:
+      - collecmaison
+    depends_on:
+      - collecmaison
+networks:
+  collecmaison:
+    name: collecmaison
 x-casaos:
   architectures:
     - amd64

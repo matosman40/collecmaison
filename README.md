@@ -27,16 +27,17 @@ Les données (base, photos, couvertures) sont dans `/DATA/AppData/collecmaison` 
 
 > Si CasaOS n'arrive pas à télécharger l'image, va sur GitHub → ton profil → **Packages** → `collecmaison` → **Package settings** → *Change visibility* → **Public**.
 
-## Accès depuis le téléphone, partout (Cloudflare, gratuit)
+## Accès depuis le téléphone, partout (Cloudflare gratuit, sans domaine)
 
-La caméra du téléphone ne s'ouvre qu'en **https**, donc passe par ton adresse Cloudflare, même chez toi.
+Le `docker-compose.yml` installe **deux conteneurs** : CollecMaison et `collecmaison-tunnel`. Ce dernier ouvre un tunnel Cloudflare **gratuit, sans compte, sans domaine et sans port à ouvrir sur la box** (comme le quiz de CinéMaison).
 
-- **Tu as déjà un tunnel** (celui de CinéMaison) : Zero Trust → **Networks → Tunnels** → ton tunnel → **Public hostname** → *Add* → `collec` . `tondomaine.fr` → service **HTTP** `IP-DU-SERVEUR:8095`.
-- **Pas encore de tunnel** : utilise [`docker-compose.cloudflare.yml`](docker-compose.cloudflare.yml) (il contient un conteneur cloudflared), avec le service `collecmaison:8095`.
+1. Ouvre CollecMaison chez toi (`http://IP-DU-SERVEUR:8095`) et touche l'icône **📱** en haut, ou va dans **⚙ Réglages**.
+2. L'appli affiche son adresse publique, du type `https://mots-au-hasard.trycloudflare.com`, avec un **QR code**.
+3. Scanne-le avec le téléphone, puis **« Ajouter à l'écran d'accueil »**. La caméra fonctionne, car l'adresse est en https.
 
-Sur le téléphone, ouvre l'adresse, puis **« Ajouter à l'écran d'accueil »** : l'appli s'ouvre en plein écran comme une vraie appli.
+**À savoir** : cette adresse gratuite change quand le serveur ou le conteneur redémarre (mise à jour, coupure…). Reviens alors sur 📱 pour avoir la nouvelle. Pour une adresse fixe, il faut un nom de domaine (quelques euros par an) relié à Cloudflare : mets-la dans ⚙ Réglages → « Adresse fixe ».
 
-**Sécurité** : mets un mot de passe dans ⚙ Réglages. En plus, tu peux ajouter **Cloudflare Access** (gratuit jusqu'à 50 personnes) : Zero Trust → Access → Applications → *Self-hosted* → ton sous-domaine → règle « Emails = ton adresse ».
+**Sécurité** : avec ce lien, l'appli est accessible depuis Internet. Mets un **mot de passe** dans ⚙ Réglages.
 
 **Komga** n'a pas besoin d'être ouvert sur Internet : la lecture passe par CollecMaison. Dans les réglages, `Adresse de Komga` = l'adresse locale (ex : `http://192.168.1.20:25600`) et une **clé API Komga** (Komga → Mon compte → Clés API).
 

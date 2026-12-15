@@ -41,6 +41,10 @@ async function load(refresh = false) {
     $$("#vsrc [data-n]").forEach((e) => (e.textContent = n[e.dataset.n] ?? ""));
     if (refresh) toast(all.plex.configured ? `Plex relu : ${all.plex.count} titres` : "Plex n'est pas configuré (Réglages)");
     draw();
+    if (all.posters_pending) {  // affiches recherchées en arrière-plan : on rafraîchit quand elles arrivent
+      if (!refresh && !load.toasted) { load.toasted = true; toast(`Recherche de ${all.posters_pending} affiche${all.posters_pending > 1 ? "s" : ""} sur internet…`); }
+      clearTimeout(load.t); load.t = setTimeout(() => { if (location.hash.startsWith("#/video")) load(); }, 10000);
+    }
   } catch (e) { $("#vgrid").innerHTML = `<div class="empty"><div class="e">⚠️</div>${esc(e.message)}</div>`; }
 }
 

@@ -559,9 +559,50 @@ async def tmdb_enrich(c, item):
     return item
 
 
+def _simil(a, b):
+    na = set(re.findall(r"[a-z0-9]+", re.sub(r"[àâä]", "a", re.sub(r"[éèêë]", "e", (a or "").lower()))))
+    nb = set(re.findall(r"[a-z0-9]+", re.sub(r"[àâä]", "a", re.sub(r"[éèêë]", "e", (b or "").lower()))))
+    return len(na & nb) / max(1, len(na | nb))
+
+
+async def itunes_movie(c, title: str, year: str = ""):
+    """Fiche d'un film (ou d'une saison de série) sur l'iTunes Store : gratuit, sans clé, affiches en haute définition
+    (ce sont les mêmes qu'Apple TV)."""
+    t = clean_title(re.sub(r"(?i)\b(version longue|édition longue|extended|director'?s cut|4k|hd)\b", " ", title or ""))
+    if not t:
+        return None
+    serie = re.search(r"(?i)\b(saison|season|intégrale|integrale|série|serie)\b", title or "")
+    params = {"term": t, "country": "fr", "lang": "fr_fr", "limit": 15}
+    params.update({"media": "tvShow", "entity": "tvSeason"} if serie else {"media": "movie", "entity": "movie"})
+    try:
+        r = await c.get("https://itunes.apple.com/search", params=params, timeout=12)
+        res = r.json().get("results") or []
+    except Exception:
+        return None
+    best, bs = None, 0.0
+    for x in res:
+        name = x.get("trackName") or x.get("collectionName") or ""
+        sc = _simil(t, name)
+        y = (x.get("releaseDate") or "")[:4]
+        if year and y == str(year):
+            sc += 0.35
+        elif year and y and y.isdigit() and str(year).isdigit() and abs(int(y) - int(year)) <= 1:
+            sc += 0.15
+        if sc > bs:
+            best, bs = x, sc
+    if not best or bs < 0.34:
+        return None
+    art = (best.get("artworkUrl100") or "").replace("100x100bb", "600x900bb").replace("100x100", "600x900")
+    return {"title": best.get("trackName") or best.get("collectionName") or t, "year": (best.get("releaseDate") or "")[:4],
+            "cover_url": art, "summary": best.get("longDescription") or best.get("description") or "",
+            "genres": best.get("primaryGenreName", ""), "director": best.get("artistName", ""),
+            "duration": round((best.get("trackTimeMillis") or 0) / 60000) or "", "store_url": best.get("trackViewUrl") or best.get("collectionViewUrl") or ""}
+
+
 async def films_by_text(c, q):
     if not cfg("TMDB_API_KEY"):
-        return []
+        f = await itunes_movie(c, q)
+        return [{"title": f["title"], "year": f["year"], "cover_url": f["cover_url"], "subtitle": f["director"], "category": "film", "source": "itunes"}] if f else []
     out = []
     try:
         r = await c.get("https://api.themoviedb.org/3/search/multi", params={"api_key": cfg("TMDB_API_KEY"), "query": q, "language": "fr-FR"})

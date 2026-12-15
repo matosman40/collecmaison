@@ -5,7 +5,7 @@ import re
 import xml.etree.ElementTree as ET
 
 from .config import get as cfg
-from .providers import client, clean_title, gbooks, manga_info, series_name, _sudoc, isbn_variants
+from .providers import client, clean_title, gbooks, itunes_movie, manga_info, series_name, _sudoc, isbn_variants
 
 
 def _strip(t):
@@ -122,6 +122,24 @@ async def _music(c, it):
 
 
 async def _film(c, it):
+    out, extra = await _film_tmdb(c, it)
+    if not out.get("cover_url") or not extra.get("summary"):  # sans clé TMDB (ou rien trouvé) : iTunes Store, gratuit
+        try:
+            f = await itunes_movie(c, it.get("title", ""), it.get("year", ""))
+            if f:
+                out.setdefault("cover_url", f["cover_url"])
+                out.setdefault("year", f["year"])
+                if f["director"] and not out.get("subtitle"):
+                    out["subtitle"] = f["director"]
+                for k, v in (("summary", f["summary"]), ("genres", f["genres"]), ("duration", f["duration"]), ("store_url", f["store_url"])):
+                    if v and not extra.get(k):
+                        extra[k] = v
+        except Exception:
+            pass
+    return out, extra
+
+
+async def _film_tmdb(c, it):
     out, extra = {}, {}
     key = cfg("TMDB_API_KEY")
     if not key:

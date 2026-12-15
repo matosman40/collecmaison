@@ -23,7 +23,7 @@ from . import cards, catalog, config, db, enrich, komga, providers, tunnel
 from .config import get as cfg
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
-VERSION = "2.14.1"
+VERSION = "2.15.0"
 BUILD = os.environ.get("BUILD_SHA", "")[:7]
 BUILD_DATE = os.environ.get("BUILD_DATE", "")  # ex : 2026-12-15T13:20 (heure de Paris), posé par GitHub Actions
 
@@ -1285,8 +1285,26 @@ def _vkey(title, year=""):
     return f"{plex.norm(title)}|{year or ''}"
 
 
+_poster_tried: set = set()
+
+
+_posters_running: set = set()
+
+
+async def _posters_job(ids):
+    """L'iTunes Store limite à ~20 requêtes par minute : une affiche toutes les 3 s."""
+    _posters_running.update(ids)
+    for i in ids:
+        try:
+            await fix_cover(i)
+        except Exception:
+            pass
+        _posters_running.discard(i)
+        await asyncio.sleep(3.2)
+
+
 @app.get("/api/videotheque")
-async def videotheque(source: str = "mix", q: str = "", kind: str = "", refresh: int = 0):
+async def videotheque(bg: BackgroundTasks, source: str = "mix", q: str = "", kind: str = "", refresh: int = 0):
     """source : mix (tout), physique (DVD/Blu-ray), plex, numerique (achats Apple TV, Google…)."""
     with db.connect() as c:
         # films et séries physiques, y compris ceux qu'un scan a rangés ailleurs (« autre ») mais qui sont des DVD / Blu-ray
@@ -1346,6 +1364,13 @@ async def videotheque(source: str = "mix", q: str = "", kind: str = "", refresh:
             if p:
                 g["plex"] = {**p, "url": plex.web_url(p["id"]), "poster": f"/api/plex/thumb?path={quote(p['thumb'], safe='')}" if p.get("thumb") else ""}
                 g["poster"] = g["poster"] or g["plex"]["poster"]
+    # affiches manquantes (DVD, achats Apple TV…) : recherchées en arrière-plan, une seule fois par démarrage
+    todo = [it["id"] for it in rows if not it.get("cover_url") and not it.get("cover_local") and it["id"] not in _poster_tried
+            and not any(g["plex"] and g["plex"].get("poster") and any(x["id"] == it["id"] for x in g["physical"] + g["digital"]) for g in order)]
+    if todo:
+        _poster_tried.update(todo)
+        bg.add_task(_posters_job, todo)
+    pending = len(todo) + len([i for i in _posters_running if i not in todo])
     out = order
     if kind:
         out = [g for g in out if g["kind"] == kind]
@@ -1355,7 +1380,7 @@ async def videotheque(source: str = "mix", q: str = "", kind: str = "", refresh:
     out.sort(key=lambda g: plex.norm(g["title"]))
     counts = {"total": len(out), "physical": sum(1 for g in out if g["physical"]), "digital": sum(1 for g in out if g["digital"]),
               "plex": sum(1 for g in out if g["plex"]), "both": sum(1 for g in out if g["plex"] and (g["physical"] or g["digital"]))}
-    return {"items": out, "counts": counts, "plex": {"configured": plex.configured(), "count": len(px)}}
+    return {"items": out, "counts": counts, "plex": {"configured": plex.configured(), "count": len(px)}, "posters_pending": pending}
 
 
 def _parse_titles(text: str):
@@ -1627,7 +1652,9 @@ async def fix_cover(item_id: int, force: bool = False) -> bool:
     """Donne au livre sa propre jaquette : un tome de série ne doit pas reprendre l'image de la série ou d'un autre tome."""
     with db.connect() as c:
         it = db.row_to_dict(c.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone())
-        if not it or it["category"] not in BOOKISH:
+        if it and it["category"] == "film":
+            pass
+        elif not it or it["category"] not in BOOKISH:
             return False
         vol = komga.vol_number(it.get("volume")) if it.get("volume") else ""
         shared = False
@@ -1642,8 +1669,13 @@ async def fix_cover(item_id: int, force: bool = False) -> bool:
         return False
     if it.get("photo") and not force:
         return False
+    vol = vol if it["category"] != "film" else ""
     async with providers.client() as cl:
-        res = await covers.find(cl, _series_of(it) if vol else it["title"], vol, it.get("barcode", ""), it.get("publisher", ""), it["category"])
+        if it["category"] == "film":  # affiche : iTunes Store (gratuit), sinon le reste de l'enrichissement
+            f = await providers.itunes_movie(cl, it["title"], it.get("year", ""))
+            res = {"url": (f or {}).get("cover_url", ""), "isbn": ""}
+        else:
+            res = await covers.find(cl, _series_of(it) if vol else it["title"], vol, it.get("barcode", ""), it.get("publisher", ""), it["category"])
     if not res["url"] or res["url"] == it.get("cover_url"):
         return False
     with db.connect() as c:
@@ -1663,7 +1695,7 @@ async def covers_run(request: Request, bg: BackgroundTasks):
     if _cov["running"]:
         return _cov
     with db.connect() as c:
-        rows = [db.row_to_dict(r) for r in c.execute(f"SELECT * FROM items WHERE category IN ({','.join('?' * len(BOOKISH))}) AND status!='sold'", BOOKISH)]
+        rows = [db.row_to_dict(r) for r in c.execute(f"SELECT * FROM items WHERE category IN ({','.join('?' * (len(BOOKISH) + 1))}) AND status!='sold'", BOOKISH + ("film",))]
     if body.get("key"):
         rows = [r for r in rows if _series_key(r) == body["key"] and (not body.get("category") or r["category"] == body["category"])]
     count = {}

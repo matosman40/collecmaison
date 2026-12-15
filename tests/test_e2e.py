@@ -85,6 +85,13 @@ def handler(req: httpx.Request):
         return httpx.Response(200, headers={"content-type": "text/html"}, text='<html><head><meta property="og:image" content="https://boutique.test/img.jpg">'
             '<script type="application/ld+json">{"@context":"https://schema.org","@type":"Product","name":"Bougie parfumée Vanille Bourbon 180 g","brand":{"@type":"Brand","name":"Maison Lumière"},'
             '"image":["https://boutique.test/bougie.jpg"],"description":"Bougie en cire de soja, mèche coton, 45 h de combustion.","color":"Ivoire","material":"Cire de soja","weight":{"@type":"QuantitativeValue","value":"180","unitText":"g"},"offers":{"@type":"Offer","price":"24.90","priceCurrency":"EUR"}}</script></head></html>')
+    # ---- iTunes Store (affiches de films sans clé)
+    if "itunes.apple.com/search" in u:
+        term = httpx.QueryParams(req.url.query).get("term", "")
+        if "Interstellar" in term:
+            return httpx.Response(200, json={"results": [{"trackName": "Interstellar", "releaseDate": "2014-11-05T08:00:00Z", "artworkUrl100": "https://is1.mzstatic.com/x/100x100bb.jpg",
+                                                          "artistName": "Christopher Nolan", "primaryGenreName": "Science-fiction", "longDescription": "Voyage spatial.", "trackTimeMillis": 10140000}]})
+        return httpx.Response(200, json={"results": []})
     # ---- Plex
     if "plex.test" in u:
         pth = req.url.path
@@ -268,6 +275,13 @@ ok(any(g["title"] == "The Office" and g["kind"] == "serie" for g in v["items"]) 
 ok(c.get("/api/plex/thumb", params={"path": "/library/metadata/11/thumb/1"}).content.startswith(b"\x89PNG"), "affiche Plex servie par CollecMaison")
 dig = next(x for x in c.get("/api/items?category=film").json()["items"] if x["title"] == "Interstellar")
 ok(dig["estimated_value"] in (None, 0), "un achat numérique n'a pas de valeur de revente")
+import time as _t2
+for _ in range(40):
+    dig = next(x for x in c.get("/api/items?category=film").json()["items"] if x["title"] == "Interstellar")
+    if dig.get("cover_url"):
+        break
+    _t2.sleep(0.2)
+ok(dig.get("cover_url", "").endswith("600x900bb.jpg"), "affiche trouvée sans clé (iTunes Store)")
 d = {x["name"]: x for x in c.get("/api/diagnostic").json()["results"]}
 ok(d["Plex (ton serveur)"]["ok"], "Plex dans le test des API")
 ok(c.get("/api/meta").json()["build_date"], "date de version exposée")

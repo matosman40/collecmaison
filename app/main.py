@@ -18,12 +18,12 @@ from fastapi import BackgroundTasks, FastAPI, File, HTTPException, Request, Uplo
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import plex
+from . import plex, shelf
 from . import cards, catalog, config, db, enrich, komga, providers, tunnel
 from .config import get as cfg
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
-VERSION = "2.10.0"
+VERSION = "2.11.0"
 BUILD = os.environ.get("BUILD_SHA", "")[:7]
 BUILD_DATE = os.environ.get("BUILD_DATE", "")  # ex : 2026-12-15T13:20 (heure de Paris), posé par GitHub Actions
 
@@ -745,7 +745,21 @@ BOOKISH = ("manga", "bd", "livre", "livre_enfant", "livre_bebe", "magazine")
 
 
 def _series_key(it):
-    return komga.norm(it["title"]) if it["category"] in BOOKISH else f"item-{it['id']}"
+    """Les tomes d'une même série se rangent ensemble, même si chaque tome a son sous-titre
+    (« One Piece, Tome 47 : Nuageux… » et « ONE PIECE T.46 » -> « one piece »)."""
+    if it["category"] not in BOOKISH:
+        return f"item-{it['id']}"
+    x = it.get("extra")
+    if isinstance(x, str):
+        try:
+            x = json.loads(x or "{}")
+        except Exception:
+            x = {}
+    if (x or {}).get("series"):
+        return komga.norm(x["series"])
+    if it.get("volume") or re.search(r"(?i)\b(tome|t\.|vol\.?|volume)\s*\d", it.get("title", "")):
+        return komga.norm(providers.series_name(it["title"]))
+    return komga.norm(it["title"])
 
 
 def _physical_groups(rows):
@@ -1359,3 +1373,62 @@ async def import_digital(request: Request, bg: BackgroundTasks):
     for i in created:
         bg.add_task(_after_create, i, False)
     return {"created": len(created), "skipped": skipped, "parsed": len(titles)}
+
+
+# ================================================================== photo d'étagère : plusieurs livres d'un coup
+@app.get("/api/shelf/status")
+async def shelf_status():
+    return {"available": shelf.available()}
+
+
+async def _shelf_match(c, cand, sem):
+    async with sem:
+        q = cand["query"]
+        try:
+            res = await providers.books_by_text(c, q)
+        except Exception:
+            res = []
+    best, bs = None, 0.0
+    for r in res[:6]:
+        txt = f"{r.get('title', '')} {r.get('subtitle', '')}"
+        sc = shelf.similarity(txt, q) * 0.6 + shelf.similarity(q, txt) * 0.4
+        if sc > bs:
+            best, bs = r, sc
+    out = {**cand, "match": None, "score": round(bs, 2)}
+    if best and bs >= 0.3:
+        m = dict(best)
+        vol = cand.get("volume")
+        if vol and (m.get("category") in ("manga", "bd") or bs >= 0.5):
+            serie = providers.series_name(m["title"]) or m["title"]
+            if not re.search(rf"\b{vol}\b", m["title"]):
+                m["barcode"] = ""  # l'ISBN trouvé est celui d'un autre tome
+            m["title"] = f"{serie} — Tome {vol}"
+            m["volume"] = vol
+            m.setdefault("extra", {})["series"] = serie
+        out["match"] = m
+    return out
+
+
+@app.post("/api/shelf")
+async def shelf_photo(file: UploadFile = File(...)):
+    if not shelf.available():
+        raise HTTPException(503, "La lecture des tranches (Tesseract) n'est pas installée dans cette image : mets CollecMaison à jour.")
+    data = await file.read()
+    if len(data) > 25 * 1024 * 1024:
+        raise HTTPException(413)
+    try:
+        cands = await shelf.analyse_async(data)
+    except Exception as e:
+        raise HTTPException(400, f"Photo illisible ({type(e).__name__})")
+    cands = [x for x in cands if x["ocr_conf"] >= 55 or len(x["query"]) >= 10]
+    sem = asyncio.Semaphore(5)
+    async with providers.client() as c:
+        books = list(await asyncio.gather(*[_shelf_match(c, x, sem) for x in cands]))
+    books = [b for b in books if b["match"] or b["ocr_conf"] >= 75]
+    with db.connect() as cx:
+        mine = {plex.norm(r["title"]): r["id"] for r in cx.execute("SELECT id, title FROM items")}
+    for b in books:
+        t = (b["match"] or {}).get("title") or b["raw"]
+        b["owned_id"] = mine.get(plex.norm(t))
+        b["series"] = providers.series_name(t)
+    return {"books": books, "read": len(cands)}

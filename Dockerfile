@@ -4,6 +4,9 @@ LABEL org.opencontainers.image.description="CollecMaison : bibliothèque et coll
 ARG BUILD_SHA=""
 ARG BUILD_DATE=""
 ENV BUILD_SHA=$BUILD_SHA BUILD_DATE=$BUILD_DATE PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 DATA_DIR=/data TZ=Europe/Paris
+# Tesseract : lecture des tranches de livres sur les photos d'étagère
+RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-fra tesseract-ocr-eng \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /srv
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt

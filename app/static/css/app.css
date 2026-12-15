@@ -528,3 +528,25 @@ body.reading main { padding: 0; max-width: none; }
 .vdet { margin-bottom: 16px; }
 @media (max-width: 560px) { .page-head .row .btn.sm { font-size: 12.5px; padding: 8px 10px; } .vgrid { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 16px 10px; } .vdp { width: 96px; } }
 @media (max-width: 560px) { .vt { font-size: 12.5px; } .vb { font-size: 9.5px; padding: 1px 5px; } }
+
+/* étagère : plusieurs livres d'un coup */
+.sh-grp { border-top: 1px solid var(--line); padding-top: 6px; margin-top: 6px; }
+.sh-gh { font-family: var(--serif); font-size: 16.5px; margin: 6px 2px; }
+.sh-row { display: flex; gap: 10px; align-items: flex-start; padding: 9px 6px; border-radius: 12px; opacity: .62; transition: .15s; }
+.sh-row.on { opacity: 1; background: var(--s1); }
+.sh-row > input[type=checkbox] { width: 20px; height: 20px; margin-top: 18px; accent-color: var(--gold); flex: none; }
+.sh-cv { width: 46px; height: 66px; flex: none; border-radius: 6px; overflow: hidden; background: var(--s2); display: flex; align-items: center; justify-content: center; font-size: 22px; }
+.sh-cv img { width: 100%; height: 100%; object-fit: cover; }
+.sh-tx { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.sh-spine { max-width: 100%; height: 26px; object-fit: cover; object-position: left; border-radius: 4px; align-self: flex-start; }
+.sh-tx .input { padding: 7px 10px; font-size: 14px; }
+.sh-meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; }
+.sh-meta select { width: auto; padding: 5px 8px; font-size: 12.5px; }
+.sh-meta .sh-v { width: 70px; padding: 5px 8px; font-size: 12.5px; }
+.sh-c { font-weight: 700; font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); }
+.sh-c.hi { color: #59c37e; border-color: rgba(89,195,126,.45); } .sh-c.mid { color: var(--orange); border-color: rgba(230,150,60,.45); } .sh-c.lo { color: var(--red); border-color: rgba(239,108,92,.45); }
+.sh-c.own { color: var(--gold); }
+#tabs button { white-space: nowrap; }
+@media (max-width: 480px) { #tabs button { font-size: 12px; padding-left: 4px; padding-right: 4px; } #tabs button svg { display: none; } }
+.sh-meta select.input { width: auto; flex: 0 0 auto; }
+.sh-meta .input.sh-v { flex: 0 0 70px; }

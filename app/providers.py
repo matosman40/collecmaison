@@ -454,6 +454,18 @@ async def books_by_text(c, q):
             })
     except Exception:
         pass
+    if not out:  # secours : Open Library (gratuit, sans clé)
+        try:
+            r = await c.get("https://openlibrary.org/search.json", params={"q": q, "limit": 8, "fields": "title,author_name,publisher,first_publish_year,cover_i,isbn,subject"}, timeout=15)
+            for d in r.json().get("docs") or []:
+                isb = next((i for i in d.get("isbn") or [] if len(i) == 13 and i.startswith("978")), "")
+                out.append({"title": d.get("title", ""), "subtitle": ", ".join((d.get("author_name") or [])[:2]),
+                            "publisher": ", ".join((d.get("publisher") or [])[:1]), "year": str(d.get("first_publish_year") or ""),
+                            "cover_url": f"https://covers.openlibrary.org/b/id/{d['cover_i']}-M.jpg" if d.get("cover_i") else "",
+                            "barcode": isb, "source": "openlibrary",
+                            "category": book_category(f"{' '.join((d.get('publisher') or [])[:3])} {' '.join((d.get('subject') or [])[:8])} {d.get('title', '')}")})
+        except Exception:
+            pass
     return out
 
 

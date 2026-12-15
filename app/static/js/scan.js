@@ -1,3 +1,4 @@
+import { drawShelf } from "./shelf.js";
 // Scanner : code-barres, recherche par titre, cartes à collectionner — prix, revente, ajout
 import { openPhoneSheet, $, $$, S, api, esc, eur, toast, sheet, closeSheet, ic, cat, condsFor, condLabel, coefFor, pickerHTML, bindPicker, linksHTML, quickLinks,
   searchQueryFor, verdictHTML, trioHTML, resale, nowStamp, round2, statusLabel, view } from "./core.js";
@@ -16,10 +17,12 @@ export async function viewScan() {
     <div class="seg full" id="tabs" style="margin-bottom:16px">
       <button data-t="code" class="${st.tab === "code" ? "on" : ""}">${svg("scan")} Code-barres</button>
       <button data-t="text" class="${st.tab === "text" ? "on" : ""}">${svg("type")} Titre</button>
-      <button data-t="cards" class="${st.tab === "cards" ? "on" : ""}">${svg("cards")} Cartes</button></div>
+      <button data-t="cards" class="${st.tab === "cards" ? "on" : ""}">${svg("cards")} Cartes</button>
+      <button data-t="shelf" class="${st.tab === "shelf" ? "on" : ""}">${svg("shelves")} Étagère</button></div>
     <div id="tab-body"></div>`;
   $("#tabs").onclick = async (e) => { const b = e.target.closest("button"); if (!b) return; st.tab = b.dataset.t; await stopCamera(); viewScan(); };
   if (st.tab === "cards") return drawCards();
+  if (st.tab === "shelf") return drawShelf($("#tab-body"));
   if (st.tab === "text") return drawText();
   drawCode();
 }

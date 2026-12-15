@@ -272,4 +272,30 @@ d = {x["name"]: x for x in c.get("/api/diagnostic").json()["results"]}
 ok(d["Plex (ton serveur)"]["ok"], "Plex dans le test des API")
 ok(c.get("/api/meta").json()["build_date"], "date de version exposée")
 
+# ---- photo d'étagère : plusieurs livres d'un coup (si Tesseract est installé)
+from app import shelf as _shelf  # noqa: E402
+if _shelf.available():
+    from PIL import Image as _I, ImageDraw as _D, ImageFont as _F
+    import io as _io
+    try:
+        _f = _F.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 34)
+    except Exception:
+        _f = None
+    if _f:
+        cols = [(150, 40, 40), (30, 110, 160), (230, 210, 90), (40, 140, 70)]
+        names = ["ONE PIECE 45", "ONE PIECE 46", "LE PETIT PRINCE", "FONDATION ASIMOV"]
+        im = _I.new("RGB", (4 * 90 + 20, 720), (60, 45, 35))
+        for i, (col, n) in enumerate(zip(cols, names)):
+            sp = _I.new("RGB", (680, 90), col)
+            _D.Draw(sp).text((24, 24), n, font=_f, fill=(255, 255, 255) if sum(col) < 380 else (10, 10, 10))
+            im.paste(sp.rotate(90, expand=True), (10 + i * 90, 20))
+        b = _io.BytesIO(); im.save(b, "JPEG", quality=90)
+        r = c.post("/api/shelf", files={"file": ("etagere.jpg", b.getvalue(), "image/jpeg")}).json()
+        raws = " | ".join(x["raw"] for x in r["books"])
+        ok(len(r["books"]) >= 3 and "PIECE" in raws.upper(), f"étagère : {len(r['books'])} tranches lues ({raws})")
+        op = [x for x in r["books"] if "PIECE" in x["raw"].upper()]
+        ok(op and op[0]["match"] and "Tome" in op[0]["match"]["title"] and op[0]["series"], "tome de manga reconnu et rangé dans sa série")
+else:
+    print("· Tesseract absent : test de l'étagère sauté")
+
 print("\nTout est bon.")

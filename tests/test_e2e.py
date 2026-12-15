@@ -434,4 +434,21 @@ ok(not c.get("/api/quality").json()["job"]["running"], "réanalyse globale en ar
 rv = c.get("/api/quality/review").json()
 ok("items" in rv, "liste de revue des fiches à valider")
 
+# ---- livres enfants : regroupés par héros / collection même sans numéro de tome
+for t in ("T'choupi se brosse les dents", "T'choupi va à la ferme", "T'choupi dit non !", "P'tit Loup fait du ski", "P'tit Loup a peur du noir"):
+    c.post("/api/items", json={"category": "livre_enfant", "title": t, "auto_estimate": False})
+for t in ("La Course de vélo", "Le Match de rugby"):
+    c.post("/api/items", json={"category": "livre_enfant", "title": t, "auto_estimate": False, "extra": {"series": "Esprit sportif"}})
+c.post("/api/items", json={"category": "livre_enfant", "title": "Le Fifre", "auto_estimate": False})
+sh = c.get("/api/biblio/shelves?source=papier").json()
+shelf = next(s for s in sh["shelves"] if s["id"] == "livre_enfant")
+grp = {g["title"]: g for g in (shelf["groups"] if shelf else [])}
+ok(grp.get("T'choupi", {}).get("count") == 3 and grp.get("P'tit Loup", {}).get("count") == 2, "T'choupi et P'tit Loup forment une série chacun")
+ok(grp.get("Esprit sportif", {}).get("count") == 2 and "Le Fifre" in grp, "collection explicite regroupée, livre seul laissé seul")
+gk = grp["T'choupi"]["key"]
+d = c.post and c.get("/api/biblio/group", params={"category": "livre_enfant", "key": gk}).json()
+ok(len(d.get("tomes", [])) >= 1, "la page de la série T'choupi s'ouvre")
+pl = c.post("/api/shelf/text", json={"text": "La Nuit étoilée ; série=Le musée magique ; enfant"}).json()
+ok(pl["books"][0]["match"]["extra"]["series"] == "Le musée magique", "liste collée : champ série= pris en compte")
+
 print("\nTout est bon.")

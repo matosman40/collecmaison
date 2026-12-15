@@ -21,11 +21,12 @@ from fastapi.staticfiles import StaticFiles
 from . import covers, plex, shelf
 from . import cards, catalog, config, db, enrich, komga, providers, tunnel
 from . import series as tvs
+from . import kids
 from . import bookcheck
 from .config import get as cfg
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
-VERSION = "2.20.0"
+VERSION = "2.21.0"
 BUILD = os.environ.get("BUILD_SHA", "")[:7]
 BUILD_DATE = os.environ.get("BUILD_DATE", "")  # ex : 2026-12-15T13:20 (heure de Paris), posé par GitHub Actions
 
@@ -761,6 +762,8 @@ def _series_key(it):
     (« One Piece, Tome 47 : Nuageux… » et « ONE PIECE T.46 » -> « one piece »)."""
     if it["category"] not in BOOKISH:
         return f"item-{it['id']}"
+    if it.get("_sk"):
+        return it["_sk"]
     x = it.get("extra")
     if isinstance(x, str):
         try:
@@ -804,7 +807,9 @@ def _physical_groups(rows):
                 pass
         if not g["cover"] and cover:
             g["cover"] = cover
-        if g["count"] > 1 and it["category"] in BOOKISH:  # titre de série sans le numéro
+        if it.get("_sname") and g["count"] > 1:
+            g["title"] = it["_sname"]
+        elif g["count"] > 1 and it["category"] in BOOKISH:  # titre de série sans le numéro
             g["title"] = providers.series_name(g["title"]) or re.sub(r"(?i)\s*[-–—:,]?\s*(tome|t\.|vol\.?|volume)?\s*\d+\s*$", "", g["title"]).strip(" -–—:,") or g["title"]
 
     for sh in shelves.values():  # tomes manquants, pour les mettre en évidence sur les étagères
@@ -831,6 +836,7 @@ async def biblio_shelves(source: str = "papier"):
     with db.connect() as c:
         rows = [db.row_to_dict(r) for r in c.execute("""SELECT i.*, (SELECT filename FROM photos p WHERE p.item_id=i.id ORDER BY id LIMIT 1) AS photo
                 FROM items i WHERE status IN ('owned','for_sale') ORDER BY title COLLATE NOCASE""")]
+    kids.assign(rows)
     shelves = _physical_groups(rows)
     kidx = []
     kst = await komga.status()
@@ -883,6 +889,7 @@ async def biblio_group(category: str, key: str):
     with db.connect() as c:
         rows = [db.row_to_dict(r) for r in c.execute("""SELECT i.*, (SELECT filename FROM photos p WHERE p.item_id=i.id ORDER BY id LIMIT 1) AS photo
                 FROM items i WHERE category=? AND status IN ('owned','for_sale','wishlist') ORDER BY title""", (category,))]
+    kids.assign(rows)
     items = [r for r in rows if _series_key(r) == key]
     if not items:
         raise HTTPException(404)
@@ -1789,10 +1796,13 @@ def _parse_list(text: str):
         if not line or line.startswith("#"):
             continue
         parts = [p.strip() for p in re.split(r"\s*[;|]\s*", line)]
-        title, vols, cat, support, author = parts[0], "", "", "", ""
+        title, vols, cat, support, author, serie = parts[0], "", "", "", "", ""
         for p in parts[1:]:
             pl = p.lower()
-            if re.fullmatch(r"[\d\s,\-–à]+", p):
+            ms = re.match(r"(?i)^s[ée]rie\s*[=:]\s*(.+)$", p)
+            if ms:
+                serie = ms.group(1).strip()
+            elif re.fullmatch(r"[\d\s,\-–à]+", p):
                 vols = p
             elif pl in _LCATS:
                 cat = _LCATS[pl]
@@ -1805,9 +1815,9 @@ def _parse_list(text: str):
         vs = _vols(vols)
         if vs:
             for v in vs:
-                items.append({"title": title, "author": author, "volume": v, "category": cat or "manga", "support": support})
+                items.append({"title": title, "author": author, "volume": v, "category": cat or "manga", "support": support, "series": serie})
         else:
-            items.append({"title": title, "author": author, "volume": "", "category": cat or "livre", "support": support})
+            items.append({"title": title, "author": author, "volume": "", "category": cat or "livre", "support": support, "series": serie})
     return items
 
 
@@ -1859,6 +1869,8 @@ async def _match_list(items):
             m.setdefault("extra", {})["series"] = serie
         elif it.get("own_title"):
             m["title"] = it["own_title"]
+        if it.get("series") and not it.get("volume"):
+            m["extra"] = {**(m.get("extra") or {}), "series": it["series"]}
         b["match"] = m
         b["score"] = max(b["score"], 0.6) if it.get("sure", True) else min(b["score"], 0.5)
         return b
@@ -1939,6 +1951,7 @@ async def covers_run(request: Request, bg: BackgroundTasks):
         return _cov
     with db.connect() as c:
         rows = [db.row_to_dict(r) for r in c.execute(f"SELECT * FROM items WHERE category IN ({','.join('?' * (len(BOOKISH) + 1))}) AND status!='sold'", BOOKISH + ("film",))]
+    kids.assign(rows)
     if body.get("key"):
         rows = [r for r in rows if _series_key(r) == body["key"] and (not body.get("category") or r["category"] == body["category"])]
     count = {}

@@ -173,6 +173,7 @@ function draw() {
 export function bookHTML(g, i = 0) {
   const series = BOOKISH.includes(g.category) && (g.count > 1 || g.komga || g.digital_only);
   const tags = [];
+  if (series && g.count > 1 && !g.digital_only) tags.push(`<span class="tag serie">📚 SÉRIE</span>`);
   if (g.digital_only) tags.push(`<span class="tag digital">💾 ${g.komga.books}</span>`);
   const chap = g.komga && g.komga.books > 150;   // Komga en chapitres (scans) : pas comparable aux tomes
   if (g.digital_only) {}

@@ -23,7 +23,7 @@ from . import cards, catalog, config, db, enrich, komga, providers, tunnel
 from .config import get as cfg
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
-VERSION = "2.12.1"
+VERSION = "2.13.0"
 BUILD = os.environ.get("BUILD_SHA", "")[:7]
 BUILD_DATE = os.environ.get("BUILD_DATE", "")  # ex : 2026-12-15T13:20 (heure de Paris), posé par GitHub Actions
 
@@ -1430,6 +1430,26 @@ async def shelf_photo(file: UploadFile = File(...)):
     data = await file.read()
     if len(data) > 25 * 1024 * 1024:
         raise HTTPException(413)
+    key = (cfg("GEMINI_API_KEY") or "").strip()
+    if key:  # reconnaissance par Gemini : bien meilleure sur les vraies photos
+        try:
+            found = await shelf.gemini(data, key, cfg("GEMINI_MODEL") or "")
+            lines = []
+            for i in found:
+                cat = i.get("category") or "livre"
+                serie = (i.get("series") or "").strip()
+                title = (i.get("title") or serie).strip()
+                vol = re.sub(r"\D", "", str(i.get("volume") or ""))[:3]
+                lines.append({"title": serie if (vol and serie) else title, "own_title": title if (vol and serie and plex.norm(title) != plex.norm(serie)) else "",
+                              "author": i.get("author", ""), "volume": vol, "category": cat if cat in catalog.CATEGORY_IDS else "livre",
+                              "support": i.get("support", ""), "sure": i.get("sure", True), "publisher": i.get("publisher", "")})
+            res = await _match_list(lines)
+            res["engine"] = "gemini"
+            return res
+        except Exception as e:
+            gem_err = str(e)[:200]
+    else:
+        gem_err = ""
     try:
         cands = await shelf.analyse_async(data)
     except Exception as e:
@@ -1445,4 +1465,114 @@ async def shelf_photo(file: UploadFile = File(...)):
         t = (b["match"] or {}).get("title") or b["raw"]
         b["owned_id"] = mine.get(plex.norm(t))
         b["series"] = providers.series_name(t)
-    return {"books": books, "read": len(cands)}
+    return {"books": books, "read": len(cands), "engine": "tesseract", "warning": gem_err}
+
+
+# ---- liste collée (ou dictée) : « Titre ; tomes ; catégorie » par ligne, regroupée et vérifiée comme une photo
+_LCATS = {"manga": "manga", "mangas": "manga", "livre": "livre", "roman": "livre", "livres": "livre", "bd": "bd", "comics": "bd",
+          "enfant": "livre_enfant", "jeunesse": "livre_enfant", "bebe": "livre_bebe", "bébé": "livre_bebe", "magazine": "magazine",
+          "film": "film", "dvd": "film", "blu-ray": "film", "bluray": "film", "série": "film", "serie": "film",
+          "jouet": "jouet", "figurine": "jouet", "jeu": "jeu_societe", "console": "console", "jeu video": "jeu_video", "jeu vidéo": "jeu_video", "objet": "autre"}
+
+
+def _vols(spec: str):
+    out = []
+    for part in re.split(r"[,\s]+", spec or ""):
+        m = re.fullmatch(r"(\d{1,3})\s*[-–à]\s*(\d{1,3})", part)
+        if m and int(m.group(2)) - int(m.group(1)) < 300:
+            out += [str(i) for i in range(int(m.group(1)), int(m.group(2)) + 1)]
+        elif re.fullmatch(r"\d{1,3}", part):
+            out.append(part)
+    return list(dict.fromkeys(out))
+
+
+def _parse_list(text: str):
+    items = []
+    for line in (text or "").splitlines():
+        line = line.strip(" -•*\t")
+        if not line or line.startswith("#"):
+            continue
+        parts = [p.strip() for p in re.split(r"\s*[;|]\s*", line)]
+        title, vols, cat, support, author = parts[0], "", "", "", ""
+        for p in parts[1:]:
+            pl = p.lower()
+            if re.fullmatch(r"[\d\s,\-–à]+", p):
+                vols = p
+            elif pl in _LCATS:
+                cat = _LCATS[pl]
+                if pl in ("dvd", "blu-ray", "bluray"):
+                    support = "Blu-ray" if "blu" in pl else "DVD"
+            elif pl.startswith(("dvd", "blu")):
+                cat, support = "film", ("Blu-ray" if "blu" in pl else "DVD")
+            elif p:
+                author = p
+        vs = _vols(vols)
+        if vs:
+            for v in vs:
+                items.append({"title": title, "author": author, "volume": v, "category": cat or "manga", "support": support})
+        else:
+            items.append({"title": title, "author": author, "volume": "", "category": cat or "livre", "support": support})
+    return items
+
+
+@app.post("/api/shelf/text")
+async def shelf_text(request: Request):
+    data = await request.json()
+    items = _parse_list(data.get("text", ""))[:600]
+    if not items:
+        raise HTTPException(400, "Aucune ligne lisible")
+    return await _match_list(items)
+
+
+async def _match_list(items):
+    """items : [{title, author, volume, category, support, own_title?, publisher?, sure?}] -> fiches vérifiables, regroupées par série."""
+    sem = asyncio.Semaphore(5)
+    cache = {}
+
+    async def one(c, it):
+        if it["category"] not in BOOKISH:
+            m = {"title": it.get("own_title") or it["title"], "category": it["category"], "platform": it.get("support") or "", "source": "liste",
+                 "subtitle": it.get("author", ""), "publisher": it.get("publisher", "")}
+            if it["category"] == "film":
+                m["platform"] = m["platform"] or "DVD"
+                try:
+                    async with sem:
+                        f = await providers.films_by_text(c, m["title"])
+                    if f:
+                        m.update({k: v for k, v in f[0].items() if k in ("year", "cover_url") and v})
+                except Exception:
+                    pass
+            return {"raw": m["title"], "query": m["title"], "volume": "", "ocr_conf": 100, "thumb": "", "match": m,
+                    "score": 1.0 if it.get("sure", True) else 0.5}
+        q = f"{it['title']} {it.get('author', '')}".strip()
+        if q not in cache:
+            cache[q] = asyncio.ensure_future(_shelf_match(c, {"raw": q, "query": q, "volume": "", "ocr_conf": 100, "thumb": ""}, sem))
+        base = await cache[q]
+        b = {**base, "raw": it["title"] + (f" {it['volume']}" if it.get("volume") else ""), "volume": it.get("volume", ""),
+             "match": dict(base["match"]) if base["match"] else None}
+        m = b["match"] or {"title": it["title"], "subtitle": it.get("author", ""), "category": it["category"], "source": "liste"}
+        if not b["match"] or b["score"] < 0.45:  # résultat peu sûr : on garde le titre lu
+            m = {**m, "title": it["title"], "subtitle": it.get("author") or m.get("subtitle", ""), "publisher": it.get("publisher") or m.get("publisher", "")}
+        if it["category"] in BOOKISH and (it["category"] != "livre" or m.get("category") not in BOOKISH):
+            m["category"] = it["category"]
+        if it.get("volume"):
+            serie = providers.series_name(m["title"]) or it["title"]
+            if shelf.similarity(it["title"], serie) < 0.5:
+                serie = it["title"]
+            m.update(title=f"{serie} — Tome {it['volume']}" + (f" : {it['own_title']}" if it.get("own_title") else ""), volume=it["volume"], barcode="")
+            m.setdefault("extra", {})["series"] = serie
+        elif it.get("own_title"):
+            m["title"] = it["own_title"]
+        b["match"] = m
+        b["score"] = max(b["score"], 0.6) if it.get("sure", True) else min(b["score"], 0.5)
+        return b
+
+    async with providers.client() as c:
+        books = list(await asyncio.gather(*[one(c, it) for it in items]))
+    with db.connect() as cx:
+        mine = {plex.norm(r["title"]): r["id"] for r in cx.execute("SELECT id, title FROM items")}
+    for b in books:
+        t = b["match"]["title"]
+        b["owned_id"] = mine.get(plex.norm(t))
+        b["series"] = (b["match"].get("extra") or {}).get("series") or providers.series_name(t)
+    return {"books": books, "read": len(items)}

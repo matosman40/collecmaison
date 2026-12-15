@@ -22,6 +22,7 @@ SETTINGS = [
     ("REBRICKABLE_API_KEY", "Clé Rebrickable", True, "Métadonnées", "rebrickable.com/api. Fiches LEGO : nom, année, nombre de pièces, image."),
     ("BGG_TOKEN", "Jeton BoardGameGeek", True, "Métadonnées", "boardgamegeek.com/applications. Fiches jeux de société."),
     ("POKEMONTCG_API_KEY", "Clé pokemontcg.io (facultatif)", True, "Métadonnées", "Secours pour les prix Pokémon."),
+    ("GEMINI_API_KEY", "Clé Google Gemini (photos d'étagère)", True, "Reconnaissance photo", "Gratuit : aistudio.google.com/apikey → « Create API key ». Lit beaucoup mieux les tranches que la lecture intégrée (photos sombres, tranches fines, n° de tome)."),
     ("RESALE_FEES", "Frais de revente (%)", False, "Revente", "Commission + port déduits du prix de revente. 12 par défaut."),
     ("TARGET_MARGIN", "Marge visée (%)", False, "Revente", "Sert à calculer le « prix d'achat max conseillé ». 50 par défaut."),
     ("AUTO_REFRESH_DAYS", "Actualiser les prix tous les … jours", False, "Revente", "0 = jamais. 7 par défaut."),

@@ -25,7 +25,7 @@ const norm = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toL
 export async function viewLibrary() {
   const v = view();
   v.innerHTML = `
-    <div class="seg full side-seg" id="side" style="margin-bottom:16px">${[["lecture", "📚 Lecture"], ["objets", "🧸 Objets & collections"], ["tout", "Tout"]].map(([k, l]) => `<button data-v="${k}" class="${L.side === k ? "on" : ""}">${l}</button>`).join("")}</div>
+    <div class="seg full side-seg" id="side" style="margin-bottom:16px">${[["lecture", "📚 Lecture"], ["video", "🎬 Vidéos"], ["objets", "🧸 Objets & collections"], ["tout", "Tout"]].map(([k, l]) => `<button data-v="${k}" class="${L.side === k ? "on" : ""}">${l}</button>`).join("")}</div>
     <div class="page-head"><div><h1>${L.side === "objets" ? "Objets & collections" : L.side === "tout" ? "Toute ma collection" : "Livres, mangas & magazines"}</h1><div class="sub" id="lib-sub">&nbsp;</div></div>
       <div class="seg ${L.side === "objets" ? "hidden" : ""}" id="src">${[["papier", "Papier"], ["mix", "Mixte"], ["komga", "Numérique"]].map(([k, l]) => `<button data-v="${k}" class="${L.source === k ? "on" : ""}">${l}</button>`).join("")}</div></div>
     <div class="toolbar">
@@ -46,7 +46,7 @@ export async function viewLibrary() {
     <div class="chips" id="cats"></div>
     <div id="lib-body"><div class="spinner"></div></div>`;
 
-  $("#side").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; L.side = b.dataset.v; store.set("side", L.side); L.category = "";
+  $("#side").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; if (b.dataset.v === "video") { location.hash = "#/video"; return; } L.side = b.dataset.v; store.set("side", L.side); L.category = "";
     if (L.side === "objets" && L.source === "komga") L.source = "papier";
     viewLibrary(); };
   $("#src").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; L.source = b.dataset.v; store.set("source", L.source); L.data = null; viewLibrary(); };

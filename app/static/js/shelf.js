@@ -1,5 +1,5 @@
 // Scanner une étagère : une ou plusieurs photos -> tous les livres lus sur les tranches, regroupés par série
-import { $, $$, api, esc, toast, cat } from "./core.js";
+import { $, $$, api, esc, toast, cat, S } from "./core.js";
 
 let found = [];   // livres trouvés (toutes photos confondues)
 
@@ -11,13 +11,28 @@ export function drawShelf(box) {
       <div class="btns" style="justify-content:flex-start;flex-wrap:wrap">
         <label class="btn primary" style="cursor:pointer">📷 Prendre une photo<input type="file" accept="image/*" capture="environment" id="sh-cam" hidden></label>
         <label class="btn" style="cursor:pointer">🖼 Choisir des photos<input type="file" accept="image/*" multiple id="sh-files" hidden></label>
+        <button class="btn" id="sh-list">📋 Coller une liste</button>
         ${found.length ? `<button class="btn ghost" id="sh-clear">Tout effacer</button>` : ""}</div>
+      ${S.meta?.services?.gemini ? `<p class="muted" style="font-size:12.5px;margin:10px 0 0">✓ Lecture des photos par Google Gemini.</p>`
+        : `<p class="muted" style="font-size:12.5px;margin:10px 0 0">Astuce : avec une clé <b>Google Gemini</b> gratuite (⚙ Réglages → Reconnaissance photo), les photos sombres ou les tranches fines sont bien mieux lues, numéros de tome compris.</p>`}
+      <div id="sh-paste" class="hidden" style="margin-top:12px">
+        <p class="muted" style="font-size:12.5px;margin:0 0 6px">Une ligne par livre ou par série : <code>Titre ; tomes ; catégorie</code>. Ex. : <code>One Piece ; 1-35, 67 ; manga</code> · <code>Fondation ; Isaac Asimov</code> · <code>Inception ; blu-ray</code></p>
+        <textarea class="input" id="sh-text" rows="8" placeholder="Bleach ; 2, 3, 6-8 ; manga&#10;Le Trône de fer l'intégrale 1 ; George R.R. Martin&#10;Jurassic Park Ultimate Trilogy ; blu-ray"></textarea>
+        <div class="btns" style="justify-content:flex-start"><button class="btn primary" id="sh-go">Rechercher ces titres</button></div></div>
       <div id="sh-prog" style="margin-top:10px"></div></div>
     <div id="sh-res"></div>`;
   const go = (files) => run([...files]);
   $("#sh-cam", box).onchange = (e) => go(e.target.files);
   $("#sh-files", box).onchange = (e) => go(e.target.files);
   const cl = $("#sh-clear", box); if (cl) cl.onclick = () => { found = []; drawShelf(box); };
+  $("#sh-list", box).onclick = () => $("#sh-paste", box).classList.toggle("hidden");
+  $("#sh-go", box).onclick = async (e) => {
+    const text = $("#sh-text", box).value.trim(); if (!text) return toast("Colle au moins une ligne");
+    e.target.disabled = true; $("#sh-prog").innerHTML = `<div class="row" style="gap:10px"><div class="spinner" style="margin:0;width:22px;height:22px"></div><span class="muted">Recherche des titres…</span></div>`;
+    try { const d = await api("/api/shelf/text", { method: "POST", body: { text } }); add(d.books); $("#sh-text", box).value = ""; $("#sh-prog").innerHTML = `<span class="muted">${d.books.length} élément${d.books.length > 1 ? "s" : ""} prêt${d.books.length > 1 ? "s" : ""} : vérifie puis ajoute.</span>`; }
+    catch (err) { toast(err.message); $("#sh-prog").innerHTML = ""; }
+    e.target.disabled = false; render();
+  };
   render();
 }
 
@@ -30,8 +45,8 @@ async function run(files) {
       const r = await fetch("/api/shelf", { method: "POST", body: fd });
       const d = await r.json();
       if (!r.ok) throw new Error(d.detail || `erreur ${r.status}`);
-      const known = new Set(found.map((b) => key(b)));
-      d.books.forEach((b) => { b.sel = !!b.match && !b.owned_id; b.uid = Math.random().toString(36).slice(2); if (!known.has(key(b))) found.push(b); });
+      add(d.books);
+      if (d.warning) toast(`Gemini indisponible (${d.warning}) : lecture intégrée utilisée`);
       toast(`${d.books.length} livre${d.books.length > 1 ? "s" : ""} repéré${d.books.length > 1 ? "s" : ""} sur la photo ${i + 1}`);
     } catch (e) { toast(e.message); }
     render();
@@ -39,7 +54,11 @@ async function run(files) {
   prog.innerHTML = found.length ? `<span class="muted">Vérifie la liste : décoche ce qui est faux, corrige un titre si besoin, puis ajoute.</span>` : `<span class="ko">Aucune tranche lisible. Rapproche-toi (une étagère par photo), évite les reflets et le flou.</span>`;
 }
 
-const key = (b) => ((b.match?.title || b.raw) + "").toLowerCase().replace(/[^a-z0-9]/g, "");
+function add(books) {
+  const known = new Set(found.map((b) => key(b)));
+  books.forEach((b) => { b.sel = !!b.match && !b.owned_id; b.uid = Math.random().toString(36).slice(2); if (!known.has(key(b))) { known.add(key(b)); found.push(b); } });
+}
+const key = (b) => ((b.match?.title || b.raw) + "|" + (b.volume || "")).toLowerCase().replace(/[^a-z0-9|]/g, "");
 
 function groups() {
   const g = new Map();
@@ -72,7 +91,7 @@ function render() {
 }
 
 const byUid = (u) => found.find((b) => b.uid === u);
-const CATS = ["livre", "manga", "bd", "livre_enfant", "livre_bebe", "magazine"];
+const CATS = ["livre", "manga", "bd", "livre_enfant", "livre_bebe", "magazine", "film", "jeu_video", "jouet", "jeu_societe", "console", "autre"];
 
 function row(b) {
   const m = b.match || {};
@@ -98,7 +117,7 @@ async function addAll(e) {
     const m = b.match || { title: b.raw, category: "livre" };
     e.target.textContent = `Ajout ${n + 1}/${list.length}…`;
     try {
-      await api("/api/items", { method: "POST", body: { ...m, title: m.title || b.raw, volume: b.volume || m.volume || "", category: m.category || "livre",
+      await api("/api/items", { method: "POST", body: { ...m, title: m.title || b.raw, volume: (m.category || "livre") === "film" ? "" : b.volume || m.volume || "", category: m.category || "livre", platform: m.platform || "",
         condition: "bon", status: "owned", source: m.source || "etagere", extra: { ...(m.extra || {}), series: b.series || (m.extra || {}).series || "" } } });
       n++;
     } catch (err) {}

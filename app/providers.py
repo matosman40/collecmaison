@@ -39,7 +39,7 @@ BD_PUBLISHERS = ["dupuis", "dargaud", "casterman", "le lombard", "lombard", "sol
 def services_status():
     return {
         "discogs": bool(cfg("DISCOGS_TOKEN")),
-        "ebay": bool(cfg("EBAY_CLIENT_ID") and cfg("EBAY_CLIENT_SECRET")),
+        "ebay": bool(cfg("EBAY_CLIENT_ID") and cfg("EBAY_CLIENT_SECRET")), "gemini": bool(cfg("GEMINI_API_KEY")),
         "tmdb": bool(cfg("TMDB_API_KEY")),
         "pokemontcg": bool(cfg("POKEMONTCG_API_KEY")), "rebrickable": bool(cfg("REBRICKABLE_API_KEY")), "bgg": bool(cfg("BGG_TOKEN")),
     }
@@ -1023,6 +1023,10 @@ async def diagnostic():
         ("TCGdex (Pokémon)", "GET", "https://api.tcgdex.net/v2/fr/cards", {"name": "dracaufeu", "pagination:itemsPerPage": "1"}, {}, lambda r: '"id"' in r.text),
         ("Scryfall (Magic)", "GET", "https://api.scryfall.com/cards/named", {"fuzzy": "lightning bolt"}, {}, lambda r: '"name"' in r.text),
     ]
+    if cfg("GEMINI_API_KEY"):
+        tests.append(("Google Gemini (photos d'étagère)", "GET", "https://generativelanguage.googleapis.com/v1beta/models", {"key": cfg("GEMINI_API_KEY").strip()}, {}, lambda r: '"models"' in r.text))
+    else:
+        tests.append(("Google Gemini (photos d'étagère)", "SKIP", "", {}, {}, None))
     if cfg("TMDB_API_KEY"):
         tests.append(("TMDB (films)", "GET", "https://api.themoviedb.org/3/configuration", {"api_key": cfg("TMDB_API_KEY")}, {}, lambda r: '"images"' in r.text))
     if cfg("REBRICKABLE_API_KEY"):
@@ -1034,6 +1038,8 @@ async def diagnostic():
 
     async def one(c, t):
         name, method, url, params, hdr, check = t
+        if method == "SKIP":
+            return {"name": name, "ok": False, "status": 0, "ms": 0, "detail": "pas de clé (facultatif : lecture des photos bien meilleure)"}
         import time as _t
         t0 = _t.time()
         try:

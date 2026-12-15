@@ -7,18 +7,21 @@ const STORES = ["Apple TV (iTunes)", "Google TV / Play Films", "Prime Video", "R
 const SHORT = { "Apple TV (iTunes)": "Apple TV", "Google TV / Play Films": "Google", "Prime Video": "Prime", "Rakuten TV": "Rakuten", "Microsoft Store": "Microsoft", "Canal VOD": "Canal", "Orange VOD": "Orange", "Universal Ciné / FilmoTV": "FilmoTV" };
 const supShort = (s) => (/4K/i.test(s) ? "4K" : /Blu/i.test(s) ? "Blu-ray" : /DVD/i.test(s) ? "DVD" : /VHS/i.test(s) ? "VHS" : s || "Physique");
 let data = null;
+const side = () => (["plex", "numerique", "virtuelle"].includes(st.source) ? "virtuelle" : st.source === "physique" ? "physique" : "mix");
 
 export async function viewVideo() {
   const v = view();
   v.innerHTML = `<div class="page-head"><div><h1>Vidéothèque</h1><div class="sub" id="vsub">DVD, Blu-ray, Plex et achats numériques réunis</div></div>
       <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn sm" id="v-imp">☁ Importer mes achats</button><button class="btn sm" id="v-add">💿 Ajouter un DVD</button></div></div>
-    <div class="chips" id="vsrc">${[["mix", "Tout"], ["physique", "💿 DVD / Blu-ray"], ["plex", "▶ Plex"], ["numerique", "☁ Achats en ligne"]].map(([k, l]) => `<span class="chip ${st.source === k ? "on" : ""}" data-v="${k}">${l}<span class="n" data-n="${k}"></span></span>`).join("")}</div>
+    <div class="seg full side-seg" id="vside" style="margin-bottom:12px">${[["physique", "💿 Physique (DVD, Blu-ray)"], ["virtuelle", "☁ Virtuelle (Plex, achats)"], ["mix", "Tout"]].map(([k, l]) => `<button data-v="${k}" class="${side() === k ? "on" : ""}">${l}<span class="n" data-n="${k}" style="opacity:.6;margin-left:5px"></span></button>`).join("")}</div>
+    <div class="chips ${side() === "virtuelle" ? "" : "hidden"}" id="vsrc">${[["virtuelle", "Plex + achats"], ["plex", "▶ Plex"], ["numerique", "☁ Achats en ligne"]].map(([k, l]) => `<span class="chip ${st.source === k ? "on" : ""}" data-v="${k}">${l}<span class="n" data-n="${k}"></span></span>`).join("")}</div>
     <div class="row" style="gap:8px;margin-bottom:14px;flex-wrap:wrap">
       <input class="input" id="vq" placeholder="Rechercher un film, une série…" value="${esc(st.q)}" style="flex:1;min-width:180px">
       <div class="chips" id="vkind" style="margin:0;padding:0">${[["", "Films & séries"], ["film", "Films"], ["serie", "Séries"]].map(([k, l]) => `<span class="chip ${st.kind === k ? "on" : ""}" data-v="${k}">${l}</span>`).join("")}</div>
       <button class="btn sm" id="v-rf" title="Relire Plex">↻</button></div>
     <div id="vgrid"><div class="spinner"></div></div>`;
-  $$("#vsrc .chip").forEach((c) => (c.onclick = () => { st.source = c.dataset.v; localStorage.setItem("cm.vsrc", st.source); $$("#vsrc .chip").forEach((x) => x.classList.toggle("on", x === c)); load(); }));
+  $$("#vsrc .chip").forEach((c) => (c.onclick = () => { st.source = c.dataset.v; localStorage.setItem("cm.vsrc", st.source); $$("#vsrc .chip").forEach((x) => x.classList.toggle("on", x === c)); draw(); }));
+  $$("#vside button").forEach((b) => (b.onclick = () => { st.source = b.dataset.v; localStorage.setItem("cm.vsrc", st.source); viewVideo(); }));
   $$("#vkind .chip").forEach((c) => (c.onclick = () => { st.kind = c.dataset.v; $$("#vkind .chip").forEach((x) => x.classList.toggle("on", x === c)); draw(); }));
   $("#vq").oninput = debounce((e) => { st.q = e.target.value; draw(); }, 200);
   $("#v-rf").onclick = () => load(true);
@@ -33,7 +36,8 @@ async function load(refresh = false) {
     const all = await api(`/api/videotheque?source=mix${refresh ? "&refresh=1" : ""}`);
     data = all;
     const c = all.counts;
-    const n = { mix: c.total, physique: c.physical, plex: c.plex, numerique: c.digital };
+    const virt = all.items.filter((g) => g.plex || g.digital.length).length;
+    const n = { mix: c.total, physique: c.physical, plex: c.plex, numerique: c.digital, virtuelle: virt };
     $$("#vsrc [data-n]").forEach((e) => (e.textContent = n[e.dataset.n] ?? ""));
     if (refresh) toast(all.plex.configured ? `Plex relu : ${all.plex.count} titres` : "Plex n'est pas configuré (Réglages)");
     draw();
@@ -46,6 +50,7 @@ function filtered() {
     if (st.source === "physique" && !g.physical.length) return false;
     if (st.source === "plex" && !g.plex) return false;
     if (st.source === "numerique" && !g.digital.length) return false;
+    if (st.source === "virtuelle" && !g.plex && !g.digital.length) return false;
     if (st.kind && g.kind !== st.kind) return false;
     if (q && !g.title.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").includes(q)) return false;
     return true;

@@ -298,4 +298,11 @@ if _shelf.available():
 else:
     print("· Tesseract absent : test de l'étagère sauté")
 
+# ---- liste collée : séries développées en tomes, films reconnus
+r = c.post("/api/shelf/text", json={"text": "One Piece ; 1-3, 36 ; manga\nFondation ; Isaac Asimov\nInception ; blu-ray"}).json()
+ok(len(r["books"]) == 6, "liste : 4 tomes + 1 roman + 1 film")
+op = [b for b in r["books"] if b["series"].lower().startswith("one piece")]
+ok(len(op) == 4 and {b["volume"] for b in op} == {"1", "2", "3", "36"} and all("Tome" in b["match"]["title"] for b in op), "tomes de One Piece regroupés dans la série")
+ok(any(b["match"]["category"] == "film" and b["match"]["platform"] == "Blu-ray" for b in r["books"]), "film reconnu en Blu-ray")
+
 print("\nTout est bon.")

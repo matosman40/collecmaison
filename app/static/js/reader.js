@@ -28,7 +28,7 @@ export async function viewReader(bookId) {
 
   const total = b.pages || b.pages_info.length || 1;
   const info = (n) => b.pages_info.find((p) => p.n === n) || {};
-  const tall = b.pages_info.slice(0, 6).filter((p) => p.w && p.h && p.h / p.w > 2.2).length >= 3;
+  const tall = b.pages_info.slice(1, 8).filter((p) => p.w && p.h && p.h / p.w > 2.2).length >= 4;
   const auto = /RIGHT_TO_LEFT/.test(b.reading_direction || "") ? "rtl" : /WEBTOON/.test(b.reading_direction || "") || tall ? "webtoon"
     : /VERTICAL/.test(b.reading_direction || "") ? "vertical" : /LEFT_TO_RIGHT/.test(b.reading_direction || "") ? "ltr" : (R0_mode(b) || "ltr");
   const all = load();
@@ -37,6 +37,7 @@ export async function viewReader(bookId) {
   const P = { mode: R0.mode || auto, double: !!R0.double, panels: !!R0.panels, pdir: R0.pdir || "auto", overview: false, fit: "screen", ...(all.default || {}) };
   // par défaut on va directement à la 1re case ; la vue « page entière d'abord » seulement si choisie explicitement
   if (!(all.default && all.default.ovSet)) P.overview = false;
+  if (P.panels && P.mode === "webtoon") P.mode = P.pdir === "rtl" ? "rtl" : "ltr";
   let scope = R0.scope && R0.scope !== "auto" ? R0.scope : "series";
   const folder = (b.series_path || "").replace(/\\/g, "/").replace(/\/[^/]+\/?$/, "");
   const scopeKey = (sc) => (sc === "series" ? b.series_id : sc === "path" ? (R0.scope === "path" && R0.prefix ? R0.prefix : folder) : b.library_id);
@@ -102,7 +103,7 @@ export async function viewReader(bookId) {
     $("#r-pg", R).textContent = `${sp} / ${total}${P.panels && panels.length && panelIdx >= 0 ? ` · case ${panelIdx + 1}/${panels.length}` : ""}`;
     $("#r-range", R).value = page; $("#r-mode-l", R).textContent = modeText();
     $("#r-panels", R).classList.toggle("on", P.panels);
-    $("#r-panels", R).classList.toggle("hidden", P.mode === "webtoon");
+    $("#r-panels", R).classList.remove("hidden");   // toujours visible : en webtoon, il repasse en page par page
     arrows();
   };
 
@@ -274,7 +275,13 @@ export async function viewReader(bookId) {
   const onFs = () => { $("#r-full", R).classList.toggle("on", isFs()); setTimeout(onResize, 120); };
   document.addEventListener("fullscreenchange", onFs); document.addEventListener("webkitfullscreenchange", onFs);
   $("#r-map", R).onclick = (e) => { e.stopPropagation(); if (!P.panels) return; showMap(!mapOn); };
-  $("#r-panels", R).onclick = () => { P.panels = !P.panels; persist(); toast(P.panels ? "Lecture vignette par vignette" : "Lecture page par page"); render(); };
+  $("#r-panels", R).onclick = () => {
+    P.panels = !P.panels;
+    // le défilement continu (webtoon) ne se découpe pas en cases : on passe en page par page
+    if (P.panels && P.mode === "webtoon") { P.mode = P.pdir === "rtl" ? "rtl" : "ltr"; toast("Lecture vignette par vignette (mode page par page activé)"); }
+    else toast(P.panels ? "Lecture vignette par vignette" : "Lecture page par page");
+    persist(); render();
+  };
   $("#r-set", R).onclick = () => {
     const sh = sheet(`<h2>Mode de lecture</h2>
       <div class="list" id="m-list">${MODES.map((m) => `<div class="li mode-li ${P.mode === m.id ? "on" : ""}" data-m="${m.id}"><div class="ph">${{ rtl: "⬅", ltr: "➡", vertical: "⬇", webtoon: "📜" }[m.id]}</div><div class="tx"><b>${m.label}${m.id === auto ? ' <span class="badge sky">conseillé</span>' : ""}</b><span>${m.desc}</span></div></div>`).join("")}</div>
@@ -292,7 +299,7 @@ export async function viewReader(bookId) {
       <p class="muted" style="font-size:12px;margin:8px 2px 0">Réglage actuel : ${esc(R0.scope_label || "automatique")}. Une série réglée à part garde son propre mode.</p>
       <p class="muted" style="font-size:12.5px;margin-top:14px">Le mode est enregistré sur le serveur (identique sur tous tes appareils). Commandes : touche à droite / à gauche de l'écran ou glisse le doigt ; au centre pour afficher les menus.</p>`);
     $("#scope", sh).onclick = (e) => { const bt = e.target.closest("button"); if (!bt) return; scope = bt.dataset.s; $$("#scope button", sh).forEach((x) => x.classList.toggle("on", x === bt)); persist(); toast("Réglage appliqué à " + bt.textContent); };
-    $("#m-list", sh).onclick = (e) => { const li = e.target.closest(".mode-li"); if (!li) return; P.mode = li.dataset.m; persist(); closeSheet(); render(); };
+    $("#m-list", sh).onclick = (e) => { const li = e.target.closest(".mode-li"); if (!li) return; P.mode = li.dataset.m; if (P.mode === "webtoon" && P.panels) { P.panels = false; toast("Webtoon : défilement continu, sans découpage en cases"); } persist(); closeSheet(); render(); };
     $$(".switch-line", sh).forEach((l) => (l.onclick = () => { const k = l.dataset.o; P[k] = !P[k]; $(".switch", l).classList.toggle("on", P[k]); if (k === "overview") { all.default = { ...(all.default || {}), ovSet: true }; persistDevice(); } else persist(); render(); }));
     $("#pdir", sh).onclick = (e) => { const bt = e.target.closest("button"); if (!bt) return; P.pdir = bt.dataset.d; $$("#pdir button", sh).forEach((x) => x.classList.toggle("on", x === bt)); persist(); render(); };
     $("#fit", sh).onclick = (e) => { const bt = e.target.closest("button"); if (!bt) return; P.fit = bt.dataset.f; $$("#fit button", sh).forEach((x) => x.classList.toggle("on", x === bt)); persistDevice(); render(); };

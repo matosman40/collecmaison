@@ -29,12 +29,21 @@ def handler(req: httpx.Request):
     if "openlibrary.org/api/books" in u:
         return httpx.Response(200, json={"ISBN:9782723489891": {"title": "One Piece 1", "authors": [{"name": "Eiichiro Oda"}],
                                                                  "publishers": [{"name": "Glénat"}], "publish_date": "2000"}})
+    if "googleapis.com/books" in u and ("9782070422647" in u or "207042264X" in u):
+        return httpx.Response(429, json={"error": {"message": "quota"}})
     if "googleapis.com/books" in u:
         return httpx.Response(200, json={"items": [{"volumeInfo": {"title": "One Piece", "description": "<p>Luffy veut devenir roi des pirates.</p>",
                                                                    "pageCount": 208, "categories": ["Comics"], "language": "fr",
                                                                    "imageLinks": {"thumbnail": "http://img/t.jpg"}}}]})
-    if "covers.openlibrary.org" in u or "openlibrary.org/isbn" in u:
+    if "covers.openlibrary.org" in u or "openlibrary.org/isbn" in u or "amazon.com" in u:
         return httpx.Response(404)
+    if "openlibrary.org/search.json" in u:
+        return httpx.Response(200, json={"docs": []})
+    if "catalogue.bnf.fr/api/SRU" in u:
+        if "207042264X" in u or "9782070422647" in u:
+            return httpx.Response(200, text="<srw:searchRetrieveResponse><srw:record><oai_dc:dc><dc:title>La fin de l'Éternité / Isaac Asimov ; trad. de l'américain par Michel Ligny et Claude Carme</dc:title>"
+                                            "<dc:creator>Asimov, Isaac (1920-1992). Auteur du texte</dc:creator><dc:publisher>Gallimard (Paris)</dc:publisher><dc:date>2002</dc:date></oai_dc:dc></srw:record></srw:searchRetrieveResponse>")
+        return httpx.Response(200, text="<srw:searchRetrieveResponse><srw:numberOfRecords>0</srw:numberOfRecords></srw:searchRetrieveResponse>")
     if "oauth2/token" in u:
         return httpx.Response(200, json={"access_token": "tok", "expires_in": 7200})
     if "item_summary/search" in u:
@@ -97,6 +106,12 @@ r = c.put("/api/settings", json={"values": {"EBAY_CLIENT_ID": "id", "EBAY_CLIENT
                                             "KOMGA_API_KEY": "k"}}).json()
 ok(r["komga"]["ok"], "Komga relié depuis les réglages")
 ok(next(s for s in c.get("/api/settings").json()["settings"] if s["key"] == "EBAY_CLIENT_SECRET")["value"] == "••••••", "secrets masqués")
+
+# livre que seule la BnF connaît (Google refuse, Open Library ne répond rien) — cas réel signalé
+r = c.get("/api/lookup/barcode/9782070422647").json()
+ok(r["found"] and r["item"]["title"] == "La fin de l'Éternité" and r["item"]["subtitle"] == "Isaac Asimov" and r["item"]["publisher"] == "Gallimard",
+   "Asimov, La fin de l'Éternité (Folio) trouvé via la BnF")
+ok(r["item"]["category"] == "livre", "classé en livre")
 
 # scan d'un manga
 r = c.get("/api/lookup/barcode/9782723489891").json()

@@ -494,7 +494,8 @@ async def lookup_barcode(code: str, condition: str = "", asked: float | None = N
         c.execute("INSERT INTO scans(query,title,category,cover_url,market_value,asked_price) VALUES (?,?,?,?,?,?)",
                   (code, found.get("title", ""), found.get("category", ""), found.get("cover_url", ""),
                    (est or {}).get("market", {}).get("median") if est and est.get("market") else None, asked))
-    return {"found": bool(found.get("title")), "item": found, "owned": owned, "estimate": est}
+    diag = providers.LAST_DIAG.get(providers.isbn_variants(code)[0]) if providers.is_isbn(code) else None
+    return {"found": bool(found.get("title")), "item": found, "owned": owned, "estimate": est, "diag": diag}
 
 
 @app.get("/api/lookup/text")

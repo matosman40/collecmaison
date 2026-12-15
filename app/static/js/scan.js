@@ -106,6 +106,7 @@ export function renderResult(box, res, { onDone } = {}) {
   const done = () => { box.innerHTML = ""; resume(); onDone && onDone(); if (innerWidth < 900) scrollTo({ top: 0, behavior: "smooth" }); };
   if (!res.found) {
     box.innerHTML = `<div class="panel result"><h3>Code ${esc(it.barcode)}</h3><p class="muted" style="margin-top:0">Aucune base gratuite ne connaît ce code (fréquent pour les jouets et vieux jeux). Regarde les annonces, puis ajoute l'objet à la main.</p>
+      ${res.diag ? `<p class="muted" style="font-size:12.5px">Sources interrogées : ${Object.entries(res.diag).map(([k, v]) => `${esc(k)} — <b style="color:${v === "rien" ? "var(--muted)" : "var(--orange)"}">${esc(v)}</b>`).join(" · ")}</p>` : ""}
       ${linksHTML(quickLinks(it.barcode, ""))}
       <div class="value-card" style="margin-top:14px"><div class="lbl">Calcul de revente</div><div class="form" style="margin-top:10px;position:relative;z-index:1">
         <div class="field"><label>Prix demandé (€)</label><input class="input" id="ask" inputmode="decimal" placeholder="ex : 2"></div>

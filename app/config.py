@@ -15,6 +15,7 @@ SETTINGS = [
     ("EBAY_CLIENT_ID", "eBay App ID (Client ID)", False, "Prix", "developer.ebay.com → Application Keys → Production. Donne un prix à presque tout."),
     ("EBAY_CLIENT_SECRET", "eBay Cert ID (Client Secret)", True, "Prix", ""),
     ("DISCOGS_TOKEN", "Jeton Discogs", True, "Prix", "discogs.com/settings/developers → Générer un jeton. CD et vinyles : fiche + prix."),
+    ("GOOGLE_BOOKS_API_KEY", "Clé Google Books (facultatif)", True, "Métadonnées", "console.cloud.google.com → API Books. Évite les refus de Google quand on scanne beaucoup."),
     ("TMDB_API_KEY", "Clé TMDB (v3)", True, "Métadonnées", "themoviedb.org/settings/api. Affiches, résumés, durée des films."),
     ("REBRICKABLE_API_KEY", "Clé Rebrickable", True, "Métadonnées", "rebrickable.com/api. Fiches LEGO : nom, année, nombre de pièces, image."),
     ("BGG_TOKEN", "Jeton BoardGameGeek", True, "Métadonnées", "boardgamegeek.com/applications. Fiches jeux de société."),

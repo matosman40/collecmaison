@@ -6,6 +6,7 @@ Sans clé, la source est simplement ignorée.
 """
 import asyncio
 import base64
+import html
 import os
 import re
 import statistics
@@ -54,62 +55,168 @@ def clean_title(t: str) -> str:
 
 
 # ---------------------------------------------------------------- livres
-async def books_by_isbn(c, isbn):
-    isbn = isbn.replace("-", "")
-    res = None
-    try:
-        r = await c.get(f"https://openlibrary.org/api/books?bibkeys=ISBN:{isbn}&format=json&jscmd=data")
-        d = r.json().get(f"ISBN:{isbn}")
-        if d:
-            res = {
-                "title": d.get("title", ""),
-                "subtitle": ", ".join(a.get("name", "") for a in d.get("authors", [])),
-                "publisher": ", ".join(p.get("name", "") for p in d.get("publishers", [])),
-                "year": (re.findall(r"\d{4}", d.get("publish_date", "")) or [""])[0],
-                "cover_url": (d.get("cover") or {}).get("large") or (d.get("cover") or {}).get("medium", ""),
-                "source": "openlibrary",
-                "_subjects": " ".join(s.get("name", "") for s in d.get("subjects", [])),
-            }
-    except Exception:
-        pass
-    try:
-        r = await c.get(f"https://www.googleapis.com/books/v1/volumes?q=isbn:{isbn}")
+def isbn_variants(code: str):
+    """Renvoie (isbn13, isbn10) à partir d'un ISBN-10 ou -13."""
+    c = re.sub(r"[^\dX]", "", code.upper())
+    if len(c) == 10:
+        core = "978" + c[:9]
+        s = sum(int(d) * (1 if i % 2 == 0 else 3) for i, d in enumerate(core))
+        return core + str((10 - s % 10) % 10), c
+    if len(c) == 13 and c.startswith("978"):
+        core = c[3:12]
+        s = sum(int(d) * (10 - i) for i, d in enumerate(core))
+        chk = (11 - s % 11) % 11
+        return c, core + ("X" if chk == 10 else str(chk))
+    return c, ""
+
+
+def _clean_person(name: str) -> str:
+    """« Asimov, Isaac (1920-1992). Auteur du texte » -> « Isaac Asimov »"""
+    n = re.sub(r"\(.*?\)|\..*$", "", name or "").strip(" .,")
+    if "," in n:
+        last, first = [x.strip() for x in n.split(",", 1)]
+        n = f"{first} {last}".strip()
+    return n
+
+
+async def _ol_books(c, isbns):
+    keys = ",".join(f"ISBN:{i}" for i in isbns if i)
+    r = await c.get("https://openlibrary.org/api/books", params={"bibkeys": keys, "format": "json", "jscmd": "data"}, timeout=18)
+    data = r.json()
+    for i in isbns:
+        d = data.get(f"ISBN:{i}")
+        if d and d.get("title"):
+            return {"title": d["title"] + (f" — {d['subtitle']}" if d.get("subtitle") else ""),
+                    "subtitle": ", ".join(a.get("name", "") for a in d.get("authors", [])),
+                    "publisher": ", ".join(p.get("name", "") for p in d.get("publishers", [])),
+                    "year": (re.findall(r"\d{4}", d.get("publish_date", "")) or [""])[0],
+                    "cover_url": (d.get("cover") or {}).get("large") or (d.get("cover") or {}).get("medium", ""),
+                    "_subjects": " ".join(s.get("name", "") for s in d.get("subjects", [])),
+                    "extra": {"pages": d.get("number_of_pages") or ""}, "source": "openlibrary"}
+    return None
+
+
+async def _ol_search(c, isbns):
+    for i in isbns:
+        if not i:
+            continue
+        r = await c.get("https://openlibrary.org/search.json", params={"isbn": i, "fields": "title,author_name,publisher,first_publish_year,cover_i,subject", "limit": 1}, timeout=18)
+        docs = r.json().get("docs") or []
+        if docs:
+            d = docs[0]
+            return {"title": d.get("title", ""), "subtitle": ", ".join((d.get("author_name") or [])[:3]),
+                    "publisher": ", ".join((d.get("publisher") or [])[:1]), "year": str(d.get("first_publish_year") or ""),
+                    "cover_url": f"https://covers.openlibrary.org/b/id/{d['cover_i']}-L.jpg" if d.get("cover_i") else "",
+                    "_subjects": " ".join((d.get("subject") or [])[:10]), "source": "openlibrary"}
+    return None
+
+
+async def _google(c, isbns):
+    key = cfg("GOOGLE_BOOKS_API_KEY")
+    for i in isbns:
+        if not i:
+            continue
+        params = {"q": f"isbn:{i}"}
+        if key:
+            params["key"] = key
+        r = await c.get("https://www.googleapis.com/books/v1/volumes", params=params)
         items = r.json().get("items") or []
         if items:
             v = items[0]["volumeInfo"]
-            g = {
-                "title": v.get("title", "") + (f" — {v['subtitle']}" if v.get("subtitle") else ""),
-                "subtitle": ", ".join(v.get("authors", [])),
-                "publisher": v.get("publisher", ""),
-                "year": (v.get("publishedDate") or "")[:4],
-                "cover_url": (v.get("imageLinks") or {}).get("thumbnail", "").replace("http://", "https://"),
-                "source": "googlebooks",
-                "_subjects": " ".join(v.get("categories", [])),
-                "extra": {"summary": re.sub(r"<[^>]+>", "", v.get("description", "")), "pages": v.get("pageCount") or "",
-                          "genres": ", ".join(v.get("categories", []))},
-            }
-            if not res:
-                res = g
-            else:
-                for k, val in g.items():
-                    if not res.get(k) and val:
-                        res[k] = val
-    except Exception:
-        pass
-    if not res:
+            return {"title": v.get("title", "") + (f" — {v['subtitle']}" if v.get("subtitle") else ""),
+                    "subtitle": ", ".join(v.get("authors", [])), "publisher": v.get("publisher", ""),
+                    "year": (v.get("publishedDate") or "")[:4],
+                    "cover_url": (v.get("imageLinks") or {}).get("thumbnail", "").replace("http://", "https://"),
+                    "_subjects": " ".join(v.get("categories", [])), "source": "googlebooks",
+                    "extra": {"summary": re.sub(r"<[^>]+>", "", v.get("description", "")), "pages": v.get("pageCount") or "",
+                              "genres": ", ".join(v.get("categories", []))}}
+    return None
+
+
+async def _bnf(c, isbns):
+    """Catalogue de la Bibliothèque nationale de France : excellent pour les livres français, sans clé."""
+    for i in isbns:
+        if not i:
+            continue
+        r = await c.get("https://catalogue.bnf.fr/api/SRU", params={"version": "1.2", "operation": "searchRetrieve",
+                        "query": f'bib.isbn all "{i}"', "recordSchema": "dublincore", "maximumRecords": "1"}, timeout=15,
+                        headers={"Accept": "application/xml"})
+        x = r.text
+        title = re.search(r"<dc:title>(.*?)</dc:title>", x, re.S)
+        if not title:
+            continue
+        get = lambda tag: [html.unescape(m.strip()) for m in re.findall(rf"<dc:{tag}>(.*?)</dc:{tag}>", x, re.S)]
+        t = html.unescape(title.group(1)).split(" / ")[0].split(" : ")[0].strip()
+        creators = [_clean_person(p) for p in get("creator")]
+        pub = (get("publisher") or [""])[0]
+        pub = re.sub(r"\s*\(.*?\)", "", pub).split(" : ")[0].strip()
+        year = (re.findall(r"\d{4}", " ".join(get("date"))) or [""])[0]
+        desc = " ".join(d for d in get("description") if len(d) > 60)
+        return {"title": t, "subtitle": ", ".join(dict.fromkeys(p for p in creators if p))[:120], "publisher": pub, "year": year,
+                "_subjects": " ".join(get("subject")) + " " + " ".join(get("description")), "source": "bnf",
+                "extra": {"summary": desc[:1500]} if desc else {}}
+    return None
+
+
+async def _cover_for(c, isbn13, isbn10):
+    for url in ([f"https://covers.openlibrary.org/b/isbn/{isbn13}-L.jpg?default=false"] +
+                ([f"https://images-na.ssl-images-amazon.com/images/P/{isbn10}.08.LZZZZZZZ.jpg"] if isbn10 else [])):
+        try:
+            r = await c.get(url, timeout=8)
+            if r.status_code == 200 and len(r.content) > 2000 and r.headers.get("content-type", "").startswith("image"):
+                return url.replace("?default=false", "")
+        except Exception:
+            pass
+    return ""
+
+
+LAST_DIAG: dict = {}
+
+
+async def books_by_isbn(c, isbn):
+    isbn13, isbn10 = isbn_variants(isbn)
+    isbns = [isbn13, isbn10]
+    names = ("Open Library", "Open Library (recherche)", "Google Books", "BnF")
+    results = await asyncio.gather(_ol_books(c, isbns), _ol_search(c, isbns), _google(c, isbns), _bnf(c, isbns), return_exceptions=True)
+    diag = {}
+    for n, r in zip(names, results):
+        diag[n] = "trouvé" if isinstance(r, dict) else ("rien" if r is None else f"erreur ({type(r).__name__})")
+    LAST_DIAG[isbn13] = diag
+    found = [r for r in results if isinstance(r, dict) and r.get("title")]
+    if not found:
         return None
+    # le titre et l'auteur de la 1re source fiable, le reste complété par les autres
+    order = {"googlebooks": 0, "openlibrary": 1, "bnf": 2}
+    found.sort(key=lambda r: order.get(r["source"], 9))
+    res = dict(found[0])
+    res["extra"] = dict(res.get("extra") or {})
+    for other in found[1:]:
+        for k, v in other.items():
+            if k == "extra":
+                for ek, ev in (v or {}).items():
+                    if ev and not res["extra"].get(ek):
+                        res["extra"][ek] = ev
+            elif v and not res.get(k):
+                res[k] = v
+        res["_subjects"] = f"{res.get('_subjects', '')} {other.get('_subjects', '')}"
+    big = await _cover_for(c, isbn13, isbn10)
+    if big:
+        res["cover_url"] = big
     txt = f"{res.get('publisher', '')} {res.get('_subjects', '')} {res.get('title', '')}".lower()
     if any(p in txt for p in MANGA_PUBLISHERS) or "manga" in txt:
         res["category"] = "manga"
-    elif any(p in txt for p in BD_PUBLISHERS) or "comic" in txt or "bande dessinée" in txt:
+    elif any(p in txt for p in BD_PUBLISHERS) or "comic" in txt or "bande dessinée" in txt or "bandes dessinées" in txt:
         res["category"] = "bd"
     else:
         res["category"] = "livre"
-    m = re.search(r"(?:tome|t\.|vol\.?|volume)\s*(\d+)", res["title"], re.I) or re.search(r"\b(\d{1,3})$", res["title"])
-    if m:
-        res["volume"] = m.group(1)
+    for t in [res["title"]] + [f["title"] for f in found[1:]]:  # le n° de tome est souvent dans le titre d'une seule source
+        m = re.search(r"(?:tome|t\.|vol\.?|volume)\s*(\d+)", t, re.I) or re.search(r"\b(\d{1,3})$", t)
+        if m:
+            res["volume"] = m.group(1)
+            break
     res.pop("_subjects", None)
-    res["barcode"] = isbn
+    res["barcode"] = isbn13
+    res["sources_found"] = [f["source"] for f in found]
     return res
 
 

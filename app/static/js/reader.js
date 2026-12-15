@@ -48,7 +48,7 @@ export async function viewReader(bookId) {
     <div class="zone l" data-z="l"></div><div class="zone c" data-z="c"></div><div class="zone r" data-z="r"></div>
     <div class="ui top"><button class="ibtn" id="r-back">${ic("back", 'style="width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2"')}</button>
       <div class="ttl"><b>${esc(b.series_title || b.title)}</b><span>Tome ${esc(b.number || "?")}</span></div>
-      <button class="ibtn" id="r-panels" title="Vignette par vignette">▦</button><button class="ibtn" id="r-set" title="Mode de lecture">Aa</button></div>
+      <button class="ibtn" id="r-full" title="Plein écran">⛶</button><button class="ibtn" id="r-panels" title="Vignette par vignette">▦</button><button class="ibtn" id="r-set" title="Mode de lecture">Aa</button></div>
     <div class="ui bot"><div class="pgline"><span id="r-pg"></span><span id="r-mode-l"></span></div><input type="range" min="1" max="${total}" value="${page}" id="r-range"></div>`;
   const stage = $("#stage", R), scroll = $("#scroll", R), pv = $("#pv", R), pvimg = $("#pvimg", R), pmask = $("#pmask", R);
   const rtl = () => P.mode === "rtl";
@@ -183,7 +183,8 @@ export async function viewReader(bookId) {
   R.addEventListener("pointerdown", down, { passive: true });
   R.addEventListener("pointerup", up, { passive: true });
   const onKey = (e) => {
-    if (e.key === "Escape") return $("#r-back", R).click();
+    if (e.key === "Escape" && !isFs()) return $("#r-back", R).click();
+    if (e.key === "f" || e.key === "F") return $("#r-full", R).click();
     if (P.mode === "webtoon") return;
     if (e.key === "ArrowRight") step(rtl() ? -1 : 1);
     if (e.key === "ArrowLeft") step(rtl() ? 1 : -1);
@@ -198,6 +199,18 @@ export async function viewReader(bookId) {
     if (P.mode === "webtoon") { const t = $(`img[data-n="${n}"]`, scroll); t && t.scrollIntoView(); } else showPage(n, 0);
   };
   $("#r-back", R).onclick = () => (history.length > 1 ? history.back() : (location.hash = `#/kserie/${b.series_id}`));
+  const fsEl = document.documentElement;
+  const canFs = !!(fsEl.requestFullscreen || fsEl.webkitRequestFullscreen);
+  const isFs = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+  $("#r-full", R).onclick = async () => {
+    if (!canFs) return toast(matchMedia("(display-mode: standalone)").matches ? "Tu es déjà en plein écran" : "Sur iPhone : partage → « Sur l'écran d'accueil », puis ouvre l'appli depuis l'icône pour lire en plein écran");
+    try {
+      if (isFs()) await (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      else { await (fsEl.requestFullscreen || fsEl.webkitRequestFullscreen).call(fsEl, { navigationUI: "hide" }); setUi(false); }
+    } catch (e) { toast("Plein écran refusé par le navigateur"); }
+  };
+  const onFs = () => { $("#r-full", R).classList.toggle("on", isFs()); setTimeout(onResize, 120); };
+  document.addEventListener("fullscreenchange", onFs); document.addEventListener("webkitfullscreenchange", onFs);
   $("#r-panels", R).onclick = () => { P.panels = !P.panels; persist(); toast(P.panels ? "Lecture vignette par vignette" : "Lecture page par page"); render(); };
   $("#r-set", R).onclick = () => {
     const sh = sheet(`<h2>Mode de lecture</h2>
@@ -215,5 +228,9 @@ export async function viewReader(bookId) {
   };
   setUi(true);
   render();
-  cleanup = () => { removeEventListener("keydown", onKey); removeEventListener("resize", onResize); clearTimeout(uiT); document.body.classList.remove("reading"); };
+  cleanup = () => {
+    removeEventListener("keydown", onKey); removeEventListener("resize", onResize); clearTimeout(uiT); document.body.classList.remove("reading");
+    document.removeEventListener("fullscreenchange", onFs); document.removeEventListener("webkitfullscreenchange", onFs);
+    try { if (isFs()) Promise.resolve((document.exitFullscreen || document.webkitExitFullscreen).call(document)).catch(() => {}); } catch (e) {}
+  };
 }

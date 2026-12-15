@@ -62,9 +62,13 @@ export class Scanner {
   static bestCamera(list) {
     const saved = (() => { try { return localStorage.getItem("cm.cam"); } catch (e) { return null; } })();
     if (saved && list.some((d) => d.deviceId === saved)) return saved;
-    const main = list.find((d) => /camera2 0\b|camera 0\b|0, facing back/i.test(d.label))
-      || list.find((d) => /back|arrière/i.test(d.label) && !/ultra|wide|grand|tele|télé|macro|depth|profondeur|\b0\.5|zoom/i.test(d.label));
-    return main ? main.deviceId : null;
+    const L = (re) => list.find((d) => re.test(d.label));
+    // iPhone : la caméra « triple » ou « double grand-angle » passe toute seule en macro de près (comme l'app Appareil photo)
+    const pick = L(/triple/i) || L(/dual wide|double grand|double.*grand-angle|grand-angle double/i) || L(/dual|double/i)
+      // Android : l'objectif principal s'appelle souvent « camera2 0 »
+      || L(/camera2 0\b|camera 0\b|0, facing back/i)
+      || list.find((d) => /back|arrière/i.test(d.label) && !/ultra|tele|télé|macro|depth|profondeur|zoom/i.test(d.label));
+    return pick ? pick.deviceId : null;
   }
   async start(deviceId) {
     this.stats = { frames: 0, server: 0, serverOk: 0, last: "" };

@@ -139,11 +139,40 @@ function framedCut(ink, w, h, gut) {
       for (const [a, b] of parts) rec(horiz ? { x0: r.x0, x1: r.x1, y0: r.y0 + a, y1: r.y0 + b } : { y0: r.y0, y1: r.y1, x0: r.x0 + a, x1: r.x0 + b }, !horiz, depth + 1);
       return;
     }
+    // cases en biais : pas de bande droite, mais la gouttière oblique communique avec le fond de page
+    const sub = slanted(r, gut, w, h);
+    if (sub.length >= 2) { out.push(...sub); return; }
     let n = 0; for (let y = r.y0; y < r.y1; y += 2) for (let x = r.x0; x < r.x1; x += 2) n += ink[y * w + x];
     out.push({ ...r, n: n * 4 });
   };
   rec({ x0: 0, y0: 0, x1: w, y1: h }, true, 0);
   return out;
+}
+
+// composantes « hors gouttière » d'une zone : sépare les cases aux bords obliques
+function slanted(r, gut, w, h) {
+  const rw = r.x1 - r.x0, rh = r.y1 - r.y0, A = rw * rh;
+  if (rw < w * 0.25 && rh < h * 0.2) return [];
+  let g = 0;
+  for (let y = r.y0; y < r.y1; y++) for (let x = r.x0; x < r.x1; x++) g += gut[y * w + x];
+  if (g < A * 0.01) return [];                    // rien ne pénètre dans la zone : une seule case
+  const lab = new Int32Array(A), res = [], st = [];
+  let id = 0;
+  for (let y0 = 0; y0 < rh; y0++) for (let x0 = 0; x0 < rw; x0++) {
+    const i0 = y0 * rw + x0;
+    if (lab[i0] || gut[(r.y0 + y0) * w + r.x0 + x0]) continue;
+    id++; lab[i0] = id; st.push(i0);
+    let n = 0, bx0 = x0, bx1 = x0, by0 = y0, by1 = y0;
+    while (st.length) {
+      const i = st.pop(), x = i % rw, y = (i / rw) | 0; n++;
+      if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y < by0) by0 = y; if (y > by1) by1 = y;
+      const nb = [x > 0 ? i - 1 : -1, x < rw - 1 ? i + 1 : -1, y > 0 ? i - rw : -1, y < rh - 1 ? i + rw : -1];
+      for (const j of nb) if (j >= 0 && !lab[j] && !gut[(r.y0 + ((j / rw) | 0)) * w + r.x0 + (j % rw)]) { lab[j] = id; st.push(j); }
+    }
+    if (n > A * 0.08 && bx1 - bx0 > w * 0.08 && by1 - by0 > h * 0.06)
+      res.push({ x0: r.x0 + bx0, y0: r.y0 + by0, x1: r.x0 + bx1 + 1, y1: r.y0 + by1 + 1, n, slant: 1 });
+  }
+  return res.length >= 2 ? res : [];
 }
 
 // dilatation carrée rapide (deux passes séparables)

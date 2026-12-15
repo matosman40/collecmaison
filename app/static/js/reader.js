@@ -33,11 +33,13 @@ export async function viewReader(bookId) {
     : /VERTICAL/.test(b.reading_direction || "") ? "vertical" : /LEFT_TO_RIGHT/.test(b.reading_direction || "") ? "ltr" : "rtl";
   const all = load();
   const R0 = b.reading || {};
-  const P = { mode: R0.mode || auto, double: !!R0.double, panels: !!R0.panels, overview: true, fit: "screen", ...(all.default || {}) };
+  const P = { mode: R0.mode || auto, double: !!R0.double, panels: !!R0.panels, overview: false, fit: "screen", ...(all.default || {}) };
+  // par défaut on va directement à la 1re case ; la vue « page entière d'abord » seulement si choisie explicitement
+  if (!(all.default && all.default.ovSet)) P.overview = false;
   let scope = R0.scope && R0.scope !== "auto" ? R0.scope : "series";
   const folder = (b.series_path || "").replace(/\\/g, "/").replace(/\/[^/]+\/?$/, "");
   const scopeKey = (sc) => (sc === "series" ? b.series_id : sc === "path" ? (R0.scope === "path" && R0.prefix ? R0.prefix : folder) : b.library_id);
-  const persistDevice = () => { all.default = { fit: P.fit, overview: P.overview }; saveAll(all); };
+  const persistDevice = () => { all.default = { ...(all.default || {}), fit: P.fit, overview: P.overview }; saveAll(all); };
   const persist = () => {
     persistDevice();
     api("/api/reading-prefs", { method: "PUT", body: { scope, key: scopeKey(scope), prefs: { mode: P.mode, panels: P.panels, double: P.double } } }).catch(() => {});
@@ -267,7 +269,7 @@ export async function viewReader(bookId) {
       <p class="muted" style="font-size:12.5px;margin-top:14px">Le mode est enregistré sur le serveur (identique sur tous tes appareils). Commandes : touche à droite / à gauche de l'écran ou glisse le doigt ; au centre pour afficher les menus.</p>`);
     $("#scope", sh).onclick = (e) => { const bt = e.target.closest("button"); if (!bt) return; scope = bt.dataset.s; $$("#scope button", sh).forEach((x) => x.classList.toggle("on", x === bt)); persist(); toast("Réglage appliqué à " + bt.textContent); };
     $("#m-list", sh).onclick = (e) => { const li = e.target.closest(".mode-li"); if (!li) return; P.mode = li.dataset.m; persist(); closeSheet(); render(); };
-    $$(".switch-line", sh).forEach((l) => (l.onclick = () => { const k = l.dataset.o; P[k] = !P[k]; $(".switch", l).classList.toggle("on", P[k]); k === "overview" ? persistDevice() : persist(); render(); }));
+    $$(".switch-line", sh).forEach((l) => (l.onclick = () => { const k = l.dataset.o; P[k] = !P[k]; $(".switch", l).classList.toggle("on", P[k]); if (k === "overview") { all.default = { ...(all.default || {}), ovSet: true }; persistDevice(); } else persist(); render(); }));
     $("#fit", sh).onclick = (e) => { const bt = e.target.closest("button"); if (!bt) return; P.fit = bt.dataset.f; $$("#fit button", sh).forEach((x) => x.classList.toggle("on", x === bt)); persistDevice(); render(); };
   };
   setUi(true);

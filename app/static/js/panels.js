@@ -390,3 +390,49 @@ function split(bs, horiz, tol) {
   if (cur.length) groups.push(cur);
   return groups;
 }
+
+// ---------- lisibilité : une case trop large / trop haute pour être lue à l'écran est coupée en « fenêtres » ----------
+// Le texte d'une BD fait environ 0,9 % de la hauteur de la page. Pour qu'il reste lisible (taille cible en pixels CSS),
+// l'échelle ne descend jamais sous sMin : si la case ne tient pas à cette échelle, on la parcourt en 2, 3… fenêtres
+// qui se chevauchent un peu, dans le sens de lecture (lignes de haut en bas, puis selon le sens de la case).
+export const TEXT_FRAC = 0.0088;
+export function minScale(W0, H0, targetPx) {
+  if (!targetPx) return 0;
+  const ref = Math.min(H0, W0 * 1.45);        // une bande de webtoon ne sert pas de référence
+  return Math.min(4, targetPx / (TEXT_FRAC * ref));
+}
+
+// rects : cases dans l'ordre de lecture ; W,H : écran ; pageW/pageH : image ; retourne la liste des étapes de lecture
+export function planViews(rects, pageW, pageH, W, H, sMin, rtl, maxParts = 6) {
+  const pad = Math.min(W, H) * 0.03, AW = W - 2 * pad, AH = H - 2 * pad, OV = 0.1;
+  const steps = [];
+  rects.forEach((r, root) => {
+    const R = { x: r.x, y: r.y, w: r.w, h: r.h };
+    const fit = Math.min(AW / r.w, AH / r.h, 4);
+    if (!sMin || fit >= sMin * 0.92) { steps.push({ ...R, R, root, part: 0, parts: 1 }); return; }
+    let s = sMin, cols = 1, rows = 1, vw = AW / s, vh = AH / s;
+    const count = (sc) => {
+      const w2 = AW / sc, h2 = AH / sc;
+      return { vw: w2, vh: h2, cols: r.w <= w2 * 1.08 ? 1 : Math.ceil((r.w - OV * w2) / (w2 * (1 - OV))), rows: r.h <= h2 * 1.08 ? 1 : Math.ceil((r.h - OV * h2) / (h2 * (1 - OV))) };
+    };
+    // on accepte jusqu'à -15 % sur la taille du texte si cela évite une fenêtre de plus ; au-delà de maxParts, on réduit encore
+    let best = count(s);
+    for (const f of [0.93, 0.86, 0.8]) { if (best.cols * best.rows <= 1) break; const c = count(sMin * f); if (c.cols * c.rows < best.cols * best.rows) { best = c; s = sMin * f; } }
+    while (best.cols * best.rows > maxParts && s > fit * 1.02) { s *= 0.93; best = count(s); }
+    ({ cols, rows, vw, vh } = best);
+    if (cols * rows <= 1) { steps.push({ ...R, R, root, part: 0, parts: 1 }); return; }
+    const parts = cols * rows;
+    for (let j = 0; j < rows; j++) {
+      const order = [...Array(cols).keys()]; if (rtl) order.reverse();
+      for (const i of order) {
+        let vx = cols === 1 ? r.x + r.w / 2 - vw / 2 : r.x + (i * (r.w - vw)) / (cols - 1);
+        let vy = rows === 1 ? r.y + r.h / 2 - vh / 2 : r.y + (j * (r.h - vh)) / (rows - 1);
+        vx = pageW >= vw ? Math.max(0, Math.min(pageW - vw, vx)) : (pageW - vw) / 2;
+        vy = pageH >= vh ? Math.max(0, Math.min(pageH - vh, vy)) : (pageH - vh) / 2;
+        const mx0 = Math.max(r.x, vx), my0 = Math.max(r.y, vy), mx1 = Math.min(r.x + r.w, vx + vw), my1 = Math.min(r.y + r.h, vy + vh);
+        steps.push({ x: mx0, y: my0, w: mx1 - mx0, h: my1 - my0, vx, vy, vw, vh, R, root, part: j * cols + (rtl ? cols - 1 - i : i), parts, s });
+      }
+    }
+  });
+  return steps;
+}

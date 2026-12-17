@@ -1,7 +1,7 @@
 // Liseuse Komga : manga (droite → gauche), classique / BD (gauche → droite), webtoon (défilement continu),
 // vertical page par page, double page, et lecture guidée vignette par vignette.
 import { $, $$, api, esc, toast, sheet, closeSheet, ic, view } from "./core.js";
-import { detectPanels } from "./panels.js";
+import { detectPanels, planViews, minScale } from "./panels.js";
 
 const MODES = [
   { id: "rtl", label: "Manga", desc: "Page par page, de droite à gauche" },
@@ -9,6 +9,8 @@ const MODES = [
   { id: "vertical", label: "Vertical", desc: "Page par page, en glissant vers le haut" },
   { id: "webtoon", label: "Webtoon", desc: "Défilement continu, sans marge entre les pages" },
 ];
+// taille de texte visée à l'écran (pixels CSS) : sous cette échelle, une case est parcourue en plusieurs fenêtres
+const TSIZES = [{ id: 0, label: "Case entière", px: 0, short: "▣" }, { id: 1, label: "Petit", px: 9.5, short: "S" }, { id: 2, label: "Moyen", px: 11.5, short: "M" }, { id: 3, label: "Grand", px: 14, short: "L" }, { id: 4, label: "Très grand", px: 17, short: "XL" }];
 const FITS = [{ id: "screen", label: "Page entière" }, { id: "width", label: "Largeur" }, { id: "height", label: "Hauteur" }];
 
 const load = () => { try { return JSON.parse(localStorage.getItem("cm.reader2") || "{}"); } catch (e) { return {}; } };
@@ -34,14 +36,14 @@ export async function viewReader(bookId) {
   const all = load();
   const R0 = b.reading || {};
   function R0_mode(bb) { return (bb.reading || {}).mode || ""; }
-  const P = { mode: R0.mode || auto, double: !!R0.double, panels: !!R0.panels, pdir: R0.pdir || "auto", mini: true, overview: false, fit: "screen", ...(all.default || {}) };
+  const P = { mode: R0.mode || auto, double: !!R0.double, panels: !!R0.panels, pdir: R0.pdir || "auto", mini: true, overview: false, fit: "screen", ts: Math.min(innerWidth, innerHeight) < 600 ? 1 : 2, ...(all.default || {}) };
   // par défaut on va directement à la 1re case ; la vue « page entière d'abord » seulement si choisie explicitement
   if (!(all.default && all.default.ovSet)) P.overview = false;
   if (P.panels && P.mode === "webtoon") P.mode = P.pdir === "rtl" ? "rtl" : "ltr";
   let scope = R0.scope && R0.scope !== "auto" ? R0.scope : "series";
   const folder = (b.series_path || "").replace(/\\/g, "/").replace(/\/[^/]+\/?$/, "");
   const scopeKey = (sc) => (sc === "series" ? b.series_id : sc === "path" ? (R0.scope === "path" && R0.prefix ? R0.prefix : folder) : b.library_id);
-  const persistDevice = () => { all.default = { ...(all.default || {}), fit: P.fit, overview: P.overview, mini: P.mini }; saveAll(all); };
+  const persistDevice = () => { all.default = { ...(all.default || {}), fit: P.fit, overview: P.overview, mini: P.mini, ts: P.ts }; saveAll(all); };
   const persist = () => {
     persistDevice();
     api("/api/reading-prefs", { method: "PUT", body: { scope, key: scopeKey(scope), prefs: { mode: P.mode, panels: P.panels, double: P.double, pdir: P.pdir } } }).catch(() => {});
@@ -49,7 +51,8 @@ export async function viewReader(bookId) {
 
   let page = b.completed || !b.page ? 1 : Math.min(b.page, total);
   let panelIdx = -1;               // -1 = vue d'ensemble de la page
-  let panels = [];
+  let panels = [];                 // étapes de lecture (case entière ou fenêtre d'une grande case)
+  let rawRects = [], detected = 0;
   let uiOn = true, saveT, ended = false, uiT;
   const url = (n) => `/api/komga/books/${bookId}/pages/${n}`;
   const R = $(".reader", v);
@@ -62,7 +65,7 @@ export async function viewReader(bookId) {
     <div class="dirhint" id="dirhint">➜</div>
     <div class="ui top"><button class="ibtn" id="r-back">${ic("back", 'style="width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2"')}</button>
       <div class="ttl"><b>${esc(b.series_title || b.title)}</b><span>Tome ${esc(b.number || "?")}</span></div>
-      <button class="ibtn" id="r-full" title="Plein écran">⛶</button><button class="ibtn" id="r-map" title="Voir les cases détectées" style="display:none">🔢</button><button class="ibtn" id="r-panels" title="Vignette par vignette" style="width:auto;padding:0 12px;font-weight:650;font-size:13.5px">▦ Vignettes</button><button class="ibtn" id="r-set" title="Mode de lecture">Aa</button></div>
+      <button class="ibtn" id="r-full" title="Plein écran">⛶</button><button class="ibtn" id="r-map" title="Voir les cases détectées" style="display:none">🔢</button><button class="ibtn" id="r-ts" title="Taille du texte à l'écran" style="display:none;width:auto;padding:0 10px;font-weight:700;font-size:13px">A⁺</button><button class="ibtn" id="r-panels" title="Vignette par vignette" style="width:auto;padding:0 12px;font-weight:650;font-size:13.5px">▦ Vignettes</button><button class="ibtn" id="r-set" title="Mode de lecture">Aa</button></div>
     <div class="ui bot"><div class="pgline"><span id="r-pg"></span><span id="r-mode-l"></span></div><input type="range" min="1" max="${total}" value="${page}" id="r-range"></div>`;
   const stage = $("#stage", R), scroll = $("#scroll", R), pv = $("#pv", R), pvimg = $("#pvimg", R), pmask = $("#pmask", R);
   const rtl = () => P.mode === "rtl";
@@ -99,9 +102,13 @@ export async function viewReader(bookId) {
     h.classList.remove("show"); void h.offsetWidth; h.classList.add("show");
     clearTimeout(hintT); hintT = setTimeout(() => h.classList.remove("show"), 1300);
   };
+  const stepLabel = () => {
+    const p = panels[panelIdx], roots = Math.max(...panels.map((x) => x.root)) + 1;
+    return `${detected ? ` · case ${p.root + 1}/${roots}` : " · page"}${p.parts > 1 ? ` · partie ${p.part + 1}/${p.parts}` : ""}`;
+  };
   const label = () => {
     const sp = isDouble() && spreadOf(page).length > 1 ? `${spreadOf(page).join("-")}` : `${page}`;
-    $("#r-pg", R).textContent = `${sp} / ${total}${P.panels && panels.length && panelIdx >= 0 ? ` · case ${panelIdx + 1}/${panels.length}` : ""}`;
+    $("#r-pg", R).textContent = `${sp} / ${total}${P.panels && panels.length && panelIdx >= 0 ? stepLabel() : ""}`;
     $("#r-range", R).value = page; $("#r-mode-l", R).textContent = modeText();
     $("#r-panels", R).classList.toggle("on", P.panels);
     $("#r-panels", R).classList.remove("hidden");   // toujours visible : en webtoon, il repasse en page par page
@@ -152,14 +159,15 @@ export async function viewReader(bookId) {
   // ---------- vignette par vignette
   function fitTo(rect, animate = true) {
     const W = innerWidth, H = innerHeight, pad = Math.min(W, H) * 0.03;
-    const s = Math.min((W - 2 * pad) / rect.w, (H - 2 * pad) / rect.h, 4);
-    const tx = W / 2 - (rect.x + rect.w / 2) * s, ty = H / 2 - (rect.y + rect.h / 2) * s;
+    const v = rect.vw ? { x: rect.vx, y: rect.vy, w: rect.vw, h: rect.vh } : rect;   // fenêtre visible (une grande case est lue en plusieurs fenêtres)
+    const s = Math.min((W - 2 * pad) / v.w, (H - 2 * pad) / v.h, 4);
+    const tx = W / 2 - (v.x + v.w / 2) * s, ty = H / 2 - (v.y + v.h / 2) * s;
     pvimg.style.transition = animate ? "transform .5s cubic-bezier(.2,.8,.2,1)" : "none";
     pmask.style.transition = animate ? "all .5s cubic-bezier(.2,.8,.2,1)" : "none";
     pvimg.style.transform = `translate(${tx}px, ${ty}px) scale(${s})`;
     Object.assign(pmask.style, { left: `${tx + rect.x * s}px`, top: `${ty + rect.y * s}px`, width: `${rect.w * s}px`, height: `${rect.h * s}px` });
     lastRect = rect;
-    drawMini(rect, animate);
+    drawMini(v, animate);
   }
   // mini-page : la page entière sur le côté, avec le cadre de la vignette ; on le fait glisser pour recadrer
   let lastRect = null, miniDrag = false;
@@ -178,7 +186,7 @@ export async function viewReader(bookId) {
     if (!lastRect) return;
     const b = pmini.getBoundingClientRect(), nw = pvimg.naturalWidth, nh = pvimg.naturalHeight;
     const px = ((e.clientX - b.left) / b.width) * nw, py = ((e.clientY - b.top) / b.height) * nh;
-    const w = Math.min(lastRect.w, nw), h = Math.min(lastRect.h, nh);
+    const w = Math.min(lastRect.vw || lastRect.w, nw), h = Math.min(lastRect.vh || lastRect.h, nh);
     fitTo({ x: Math.max(0, Math.min(nw - w, px - w / 2)), y: Math.max(0, Math.min(nh - h, py - h / 2)), w, h }, false);
   };
   pmini.addEventListener("pointerdown", (e) => { e.stopPropagation(); e.preventDefault(); miniDrag = true; pmini.setPointerCapture(e.pointerId); miniMove(e); });
@@ -187,12 +195,20 @@ export async function viewReader(bookId) {
   pmini.addEventListener("pointerup", miniUp); pmini.addEventListener("pointercancel", miniUp);
   pmini.addEventListener("click", (e) => e.stopPropagation());
   const whole = () => ({ x: 0, y: 0, w: pvimg.naturalWidth, h: pvimg.naturalHeight });
+  // étapes de lecture : cases détectées (ou page entière si aucune), coupées en fenêtres si le texte serait trop petit
+  const sMin = () => minScale(pvimg.naturalWidth, pvimg.naturalHeight, (TSIZES.find((t) => t.id === P.ts) || TSIZES[2]).px);
+  function plan() {
+    const rects = rawRects.length ? rawRects : [whole()];
+    const steps = planViews(rects, pvimg.naturalWidth, pvimg.naturalHeight, innerWidth, innerHeight, sMin(), prtl(), rawRects.length ? 6 : 4);
+    panels = rawRects.length || steps.length > 1 ? steps : [];
+  }
   function showPanelsPage(atEnd) {
     stage.classList.add("hidden"); pv.classList.remove("hidden");
     const src = url(page);
     const ready = () => {
       Object.assign(pvimg.style, { width: `${pvimg.naturalWidth}px`, height: `${pvimg.naturalHeight}px` });
-      panels = detectPanels(pvimg, prtl(), `${bookId}:${page}`);
+      rawRects = detectPanels(pvimg, prtl(), `${bookId}:${page}`); detected = rawRects.length;
+      plan();
       if (!panels.length) panelIdx = -1;
       else if (atEnd) panelIdx = panels.length - 1;
       else panelIdx = P.overview ? -1 : 0;
@@ -214,7 +230,8 @@ export async function viewReader(bookId) {
     const s = Math.min((W - 2 * pad) / r.w, (H - 2 * pad) / r.h);
     const tx = W / 2 - (r.w / 2) * s, ty = H / 2 - (r.h / 2) * s;
     fitTo(r);
-    m.innerHTML = panels.length ? panels.map((p, i) => `<button class="pm ${i === panelIdx ? "on" : ""}" data-i="${i}" style="left:${tx + p.x * s}px;top:${ty + p.y * s}px;width:${p.w * s}px;height:${p.h * s}px"><span>${i + 1}</span></button>`).join("")
+    const cur = panels[panelIdx];
+    m.innerHTML = detected ? panels.map((p, i) => p.part === 0 ? `<button class="pm ${cur && cur.root === p.root ? "on" : ""}" data-i="${i}" style="left:${tx + p.R.x * s}px;top:${ty + p.R.y * s}px;width:${p.R.w * s}px;height:${p.R.h * s}px"><span>${p.root + 1}</span></button>` : "").join("")
       : `<div class="pm-none">Aucune case détectée sur cette page : elle s'affiche en entier.</div>`;
     m.classList.remove("hidden");
     $$(".pm", m).forEach((bt) => (bt.onclick = (e) => { e.stopPropagation(); panelIdx = +bt.dataset.i; showMap(false); label(); showHint(panels[panelIdx], panels[panelIdx + 1]); }));
@@ -247,6 +264,7 @@ export async function viewReader(bookId) {
   function render() {
     if (!P.panels) $("#pmini", R)?.classList.add("hidden");
     const mb = $("#r-map", R); if (mb) mb.style.display = P.panels && P.mode !== "webtoon" ? "" : "none";
+    const tb = $("#r-ts", R); if (tb) { tb.style.display = P.panels && P.mode !== "webtoon" ? "" : "none"; tb.textContent = `A ${(TSIZES.find((t) => t.id === P.ts) || TSIZES[2]).short}`; }
     if (mapOn) showMap(false);
     scroll.classList.add("hidden"); scroll.innerHTML = ""; pv.classList.add("hidden"); stage.classList.remove("hidden");
     $$(".zone", R).forEach((z) => z.classList.remove("hidden"));
@@ -284,7 +302,18 @@ export async function viewReader(bookId) {
     if (e.key === "ArrowUp") step(-1);
   };
   addEventListener("keydown", onKey);
-  const onResize = () => { if (P.panels && !pv.classList.contains("hidden") && pvimg.naturalWidth) fitTo(panelIdx >= 0 ? panels[panelIdx] : whole(), false); else if (P.double) render(); };
+  // écran redimensionné / pivoté / taille de texte changée : on recalcule les fenêtres en gardant la même case
+  const replan = () => {
+    const cur = panels[panelIdx];
+    plan();
+    if (cur && panels.length) {
+      const f = cur.part / cur.parts;
+      let best = 0, bd = 9;
+      panels.forEach((p, i) => { if (p.root === cur.root) { const d = Math.abs(p.part / p.parts - f); if (d < bd) { bd = d; best = i; } } });
+      panelIdx = best;
+    } else panelIdx = panels.length && cur ? 0 : -1;
+  };
+  const onResize = () => { if (P.panels && !pv.classList.contains("hidden") && pvimg.naturalWidth) { replan(); fitTo(panelIdx >= 0 ? panels[panelIdx] : whole(), false); label(); } else if (P.double) render(); };
   addEventListener("resize", onResize);
   $("#r-range", R).oninput = (e) => {
     const n = +e.target.value;
@@ -303,6 +332,15 @@ export async function viewReader(bookId) {
   };
   const onFs = () => { $("#r-full", R).classList.toggle("on", isFs()); setTimeout(onResize, 120); };
   document.addEventListener("fullscreenchange", onFs); document.addEventListener("webkitfullscreenchange", onFs);
+  // taille du texte : chaque appui passe au niveau suivant (la case est alors parcourue en plus ou moins de fenêtres)
+  const setTs = (id, quiet) => {
+    P.ts = id; persistDevice();
+    const t = TSIZES.find((x) => x.id === id) || TSIZES[2];
+    $("#r-ts", R).textContent = `A ${t.short}`;
+    if (!quiet) toast(id ? `Texte : ${t.label} — les grandes cases sont lues en plusieurs parties` : "Texte : case entière à l'écran");
+    if (P.panels && !pv.classList.contains("hidden") && pvimg.naturalWidth) { replan(); fitTo(panelIdx >= 0 ? panels[panelIdx] : whole()); label(); }
+  };
+  $("#r-ts", R).onclick = (e) => { e.stopPropagation(); setTs((P.ts + 1) % TSIZES.length); };
   $("#r-map", R).onclick = (e) => { e.stopPropagation(); if (!P.panels) return; showMap(!mapOn); };
   $("#r-panels", R).onclick = () => {
     P.panels = !P.panels;
@@ -318,6 +356,9 @@ export async function viewReader(bookId) {
       <div class="switch-line" data-o="panels"><span class="switch ${P.panels ? "on" : ""}"></span><span><b style="color:var(--text)">Vignette par vignette</b><br>Les cases sont détectées et agrandies une à une, dans le sens de lecture</span></div>
       <div class="h3" style="margin-top:12px">Ordre des cases</div>
       <div class="seg full" id="pdir">${[["auto", "Auto (selon le mode)"], ["ltr", "➡ BD : gauche → droite"], ["rtl", "⬅ Manga : droite → gauche"]].map(([k, l]) => `<button data-d="${k}" class="${P.pdir === k ? "on" : ""}" style="font-size:12.5px;white-space:normal">${l}</button>`).join("")}</div>
+      <div class="h3" style="margin-top:12px">Taille du texte (vignettes)</div>
+      <div class="seg full" id="tsz">${TSIZES.map((t) => `<button data-t="${t.id}" class="${P.ts === t.id ? "on" : ""}" style="font-size:12.5px;white-space:normal">${t.label}</button>`).join("")}</div>
+      <p class="muted" style="font-size:12px;margin:6px 2px 0">Une case ou une page trop grande pour que le texte reste lisible est lue en plusieurs parties (« partie 1/2 »).</p>
       <div class="switch-line" data-o="mini"><span class="switch ${P.mini ? "on" : ""}"></span><span>Mini-page sur le côté pour recadrer la vignette (glisse le cadre)</span></div>
       <div class="switch-line" data-o="overview"><span class="switch ${P.overview ? "on" : ""}"></span><span>Montrer d'abord la page entière avant ses cases</span></div>
       <div class="switch-line" data-o="double"><span class="switch ${P.double ? "on" : ""}"></span><span>Double page (téléphone à l'horizontale ou ordinateur)</span></div>
@@ -332,6 +373,7 @@ export async function viewReader(bookId) {
     $("#m-list", sh).onclick = (e) => { const li = e.target.closest(".mode-li"); if (!li) return; P.mode = li.dataset.m; if (P.mode === "webtoon" && P.panels) { P.panels = false; toast("Webtoon : défilement continu, sans découpage en cases"); } persist(); closeSheet(); render(); };
     $$(".switch-line", sh).forEach((l) => (l.onclick = () => { const k = l.dataset.o; P[k] = !P[k]; $(".switch", l).classList.toggle("on", P[k]); if (k === "overview") { all.default = { ...(all.default || {}), ovSet: true }; persistDevice(); } else if (k === "mini") persistDevice(); else persist(); render(); }));
     $("#pdir", sh).onclick = (e) => { const bt = e.target.closest("button"); if (!bt) return; P.pdir = bt.dataset.d; $$("#pdir button", sh).forEach((x) => x.classList.toggle("on", x === bt)); persist(); render(); };
+    $("#tsz", sh).onclick = (e) => { const bt = e.target.closest("button"); if (!bt) return; $$("#tsz button", sh).forEach((x) => x.classList.toggle("on", x === bt)); setTs(+bt.dataset.t, true); };
     $("#fit", sh).onclick = (e) => { const bt = e.target.closest("button"); if (!bt) return; P.fit = bt.dataset.f; $$("#fit button", sh).forEach((x) => x.classList.toggle("on", x === bt)); persistDevice(); render(); };
   };
   setUi(true);

@@ -881,3 +881,6 @@ body.reading main { padding: 0; max-width: none; }
 .grp-row:hover { background: rgba(246,213,106,.1); } .grp-row .grp-t { flex: 1; font-weight: 600; }
 .sx-tl b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; line-height: 1.25; }
 @media (max-width: 520px) { .reader .ui.top .ttl { display: none; } .reader .ui.top { gap: 6px; } .reader .ui.top .ibtn { flex-shrink: 0; } }
+/* flèches toujours au-dessus de la mini-page ; en lecture manga la mini-page passe à droite, loin de la flèche « suivant » */
+.reader .narrow { z-index: 7; }
+@media (min-width: 760px) { .reader[data-mode="rtl"] .pmini { left: auto; right: 14px; } }

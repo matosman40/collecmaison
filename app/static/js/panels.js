@@ -59,7 +59,8 @@ function run(img, rtl) {
   if (boxes.length < 2) boxes = xycut(gray, dark ? 10 : 245, w, h);
   boxes = clean(boxes, w, h);
   boxes = clean(boxes.flatMap((b) => splitBig(b, ink0, w, h, 0)), w, h);
-  if (boxes.length < 2 || boxes.length > 14) return [];
+  const maxBoxes = Math.max(14, Math.round(14 * (H0 / (W0 * 1.5))));   // une longue bande contient plusieurs pages
+  if (boxes.length < 2 || boxes.length > maxBoxes) return [];
   const ordered = order(boxes, rtl, w, h);
   const pad = 0.006;
   return ordered.map((b) => ({
@@ -391,48 +392,100 @@ function split(bs, horiz, tol) {
   return groups;
 }
 
-// ---------- lisibilité : une case trop large / trop haute pour être lue à l'écran est coupée en « fenêtres » ----------
-// Le texte d'une BD fait environ 0,9 % de la hauteur de la page. Pour qu'il reste lisible (taille cible en pixels CSS),
-// l'échelle ne descend jamais sous sMin : si la case ne tient pas à cette échelle, on la parcourt en 2, 3… fenêtres
-// qui se chevauchent un peu, dans le sens de lecture (lignes de haut en bas, puis selon le sens de la case).
+// ---------- lisibilité : une case ou une page trop grande pour que le texte reste lisible est lue en « parties » ----------
+// Le texte d'une BD fait environ 0,9 % de la hauteur d'une page. Pour qu'il reste lisible (taille cible en pixels CSS),
+// l'échelle ne descend jamais sous sMin. Si une zone ne tient pas à cette échelle, on la découpe en bandes de lecture
+// dont les coupes tombent dans les gouttières blanches entre les cases (jamais au milieu d'un dessin quand c'est possible).
 export const TEXT_FRAC = 0.0088;
 export function minScale(W0, H0, targetPx) {
   if (!targetPx) return 0;
-  const ref = Math.min(H0, W0 * 1.45);        // une bande de webtoon ne sert pas de référence
+  const ref = Math.min(H0, W0 * 1.45);        // une longue bande (webtoon) ne sert pas de référence
   return Math.min(4, targetPx / (TEXT_FRAC * ref));
 }
 
-// rects : cases dans l'ordre de lecture ; W,H : écran ; pageW/pageH : image ; retourne la liste des étapes de lecture
-export function planViews(rects, pageW, pageH, W, H, sMin, rtl, maxParts = 6) {
-  const pad = Math.min(W, H) * 0.03, AW = W - 2 * pad, AH = H - 2 * pad, OV = 0.1;
+// gouttières blanches (ou noires) d'une zone : renvoie une fonction (rect, axe) -> [{c, w}] (centre et largeur, en pixels de l'image)
+export function makeBands(img) {
+  const W0 = img.naturalWidth || img.width, H0 = img.naturalHeight || img.height;
+  if (!W0 || !H0) return () => [];
+  const sc = Math.min(1, 900 / W0), w = Math.max(8, Math.round(W0 * sc)), h = Math.max(8, Math.round(H0 * sc));
+  const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+  const g = cv.getContext("2d", { willReadFrequently: true });
+  g.drawImage(img, 0, 0, w, h);
+  let px; try { px = g.getImageData(0, 0, w, h).data; } catch (e) { return () => []; }
+  const gray = new Uint8Array(w * h);
+  for (let i = 0, j = 0; i < gray.length; i++, j += 4) gray[i] = (px[j] * 77 + px[j + 1] * 150 + px[j + 2] * 29) >> 8;
+  let white = 0, black = 0;
+  for (let x = 0; x < w; x++) { for (const v of [gray[x], gray[(h - 1) * w + x]]) { if (v > 200) white++; else if (v < 55) black++; } }
+  const dark = black > white;
+  const ink = (i) => (dark ? gray[i] > 70 : gray[i] < 205) ? 1 : 0;
+  const ref = Math.min(h, w * 1.45);
+  return (rect, axis) => {
+    const x0 = Math.max(0, Math.round(rect.x * sc)), y0 = Math.max(0, Math.round(rect.y * sc));
+    const x1 = Math.min(w, Math.round((rect.x + rect.w) * sc)), y1 = Math.min(h, Math.round((rect.y + rect.h) * sc));
+    const horiz = axis === "y";                       // coupes horizontales : on mesure l'encre de chaque ligne
+    const len = horiz ? y1 - y0 : x1 - x0, span = horiz ? x1 - x0 : y1 - y0;
+    if (len < 8 || span < 8) return [];
+    const empty = new Uint8Array(len);
+    for (let i = 0; i < len; i++) {
+      let c = 0;
+      if (horiz) { const o = (y0 + i) * w; for (let x = x0; x < x1; x++) c += ink(o + x); }
+      else for (let y = y0; y < y1; y++) c += ink(y * w + x0 + i);
+      empty[i] = c / span <= 0.04 ? 1 : 0;
+    }
+    const minGap = Math.max(3, Math.round(ref * 0.0045)), margin = len * 0.03, out = [];
+    for (let i = 0, st = -1; i <= len; i++) {
+      if (i < len && empty[i]) { if (st < 0) st = i; continue; }
+      if (st >= 0 && i - st >= minGap && st > margin && i < len - margin) {
+        const c = (st + i) / 2;
+        out.push({ c: ((horiz ? y0 : x0) + c) / sc, w: (i - st) / sc });
+      }
+      st = -1;
+    }
+    return out;
+  };
+}
+
+// découpe un intervalle [a, b] en tranches d'au plus vmax, en coupant de préférence dans les gouttières (cands)
+function slice1D(a, b, vmax, cands) {
+  if (b - a <= vmax * 1.08) return [[a, b]];
+  const out = []; let start = a;
+  while (b - start > vmax * 1.08) {
+    const lim = start + vmax;
+    const ok = cands.filter((k) => k.c > start + 0.3 * vmax && k.c <= lim);
+    if (ok.length) {
+      const best = ok.reduce((m, k) => ((k.c - start) + 6 * k.w > (m.c - start) + 6 * m.w ? k : m));
+      out.push([start, best.c]); start = best.c;
+    } else {
+      // aucune gouttière : parts égales avec léger recouvrement
+      const rest = b - start, n = Math.ceil(rest / (vmax * 0.94)), ov = 0.06 * vmax, hh = (rest + ov * (n - 1)) / n;
+      for (let i = 0; i < n; i++) out.push([start + i * (hh - ov), start + i * (hh - ov) + hh]);
+      return out;
+    }
+  }
+  if (b - start > 4) {
+    const last = out[out.length - 1];
+    if (last && b - start < 0.3 * vmax && b - last[0] <= vmax * 1.05) last[1] = b; else out.push([start, b]);
+  }
+  return out;
+}
+
+// rects : cases dans l'ordre de lecture ; W,H : écran ; bands : makeBands(img) ; retourne les étapes de lecture
+export function planViews(rects, pageW, pageH, W, H, sMin, rtl, bands) {
+  const pad = Math.min(W, H) * 0.03, AW = W - 2 * pad, AH = H - 2 * pad;
   const steps = [];
   rects.forEach((r, root) => {
     const R = { x: r.x, y: r.y, w: r.w, h: r.h };
     const fit = Math.min(AW / r.w, AH / r.h, 4);
-    if (!sMin || fit >= sMin * 0.92) { steps.push({ ...R, R, root, part: 0, parts: 1 }); return; }
-    let s = sMin, cols = 1, rows = 1, vw = AW / s, vh = AH / s;
-    const count = (sc) => {
-      const w2 = AW / sc, h2 = AH / sc;
-      return { vw: w2, vh: h2, cols: r.w <= w2 * 1.08 ? 1 : Math.ceil((r.w - OV * w2) / (w2 * (1 - OV))), rows: r.h <= h2 * 1.08 ? 1 : Math.ceil((r.h - OV * h2) / (h2 * (1 - OV))) };
-    };
-    // on accepte jusqu'à -15 % sur la taille du texte si cela évite une fenêtre de plus ; au-delà de maxParts, on réduit encore
-    let best = count(s);
-    for (const f of [0.93, 0.86, 0.8]) { if (best.cols * best.rows <= 1) break; const c = count(sMin * f); if (c.cols * c.rows < best.cols * best.rows) { best = c; s = sMin * f; } }
-    while (best.cols * best.rows > maxParts && s > fit * 1.02) { s *= 0.93; best = count(s); }
-    ({ cols, rows, vw, vh } = best);
-    if (cols * rows <= 1) { steps.push({ ...R, R, root, part: 0, parts: 1 }); return; }
-    const parts = cols * rows;
-    for (let j = 0; j < rows; j++) {
-      const order = [...Array(cols).keys()]; if (rtl) order.reverse();
-      for (const i of order) {
-        let vx = cols === 1 ? r.x + r.w / 2 - vw / 2 : r.x + (i * (r.w - vw)) / (cols - 1);
-        let vy = rows === 1 ? r.y + r.h / 2 - vh / 2 : r.y + (j * (r.h - vh)) / (rows - 1);
-        vx = pageW >= vw ? Math.max(0, Math.min(pageW - vw, vx)) : (pageW - vw) / 2;
-        vy = pageH >= vh ? Math.max(0, Math.min(pageH - vh, vy)) : (pageH - vh) / 2;
-        const mx0 = Math.max(r.x, vx), my0 = Math.max(r.y, vy), mx1 = Math.min(r.x + r.w, vx + vw), my1 = Math.min(r.y + r.h, vy + vh);
-        steps.push({ x: mx0, y: my0, w: mx1 - mx0, h: my1 - my0, vx, vy, vw, vh, R, root, part: j * cols + (rtl ? cols - 1 - i : i), parts, s });
-      }
+    if (!sMin || fit >= sMin * 0.9) { steps.push({ ...R, R, root, part: 0, parts: 1 }); return; }
+    const vmaxH = AH / (sMin * 0.9), vmaxW = AW / (sMin * 0.9);   // on tolère -10 % sur la taille du texte pour éviter une partie de plus
+    const out = [];
+    for (const [y0, y1] of slice1D(r.y, r.y + r.h, vmaxH, bands ? bands(r, "y") : [])) {
+      const sub = { x: r.x, y: y0, w: r.w, h: y1 - y0 };
+      let cols = slice1D(r.x, r.x + r.w, vmaxW, bands && r.w > vmaxW * 1.08 ? bands(sub, "x") : []);
+      if (rtl) cols = cols.slice().reverse();
+      for (const [x0, x1] of cols) out.push({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
     }
+    out.forEach((o, i) => steps.push({ ...o, R, root, part: i, parts: out.length }));
   });
   return steps;
 }

@@ -1,7 +1,7 @@
 // Liseuse Komga : manga (droite → gauche), classique / BD (gauche → droite), webtoon (défilement continu),
 // vertical page par page, double page, et lecture guidée vignette par vignette.
 import { $, $$, api, esc, toast, sheet, closeSheet, ic, view } from "./core.js";
-import { detectPanels, planViews, minScale } from "./panels.js";
+import { detectPanels, planViews, minScale, makeBands } from "./panels.js";
 
 const MODES = [
   { id: "rtl", label: "Manga", desc: "Page par page, de droite à gauche" },
@@ -52,7 +52,7 @@ export async function viewReader(bookId) {
   let page = b.completed || !b.page ? 1 : Math.min(b.page, total);
   let panelIdx = -1;               // -1 = vue d'ensemble de la page
   let panels = [];                 // étapes de lecture (case entière ou fenêtre d'une grande case)
-  let rawRects = [], detected = 0;
+  let rawRects = [], detected = 0, bandsFn = null;
   let uiOn = true, saveT, ended = false, uiT;
   const url = (n) => `/api/komga/books/${bookId}/pages/${n}`;
   const R = $(".reader", v);
@@ -179,6 +179,9 @@ export async function viewReader(bookId) {
     if (pmimg.getAttribute("src") !== pvimg.getAttribute("src")) pmimg.src = pvimg.getAttribute("src");
     const nw = pvimg.naturalWidth, nh = pvimg.naturalHeight;
     pmini.style.aspectRatio = `${nw} / ${nh}`;
+    // jamais plus haute que ~30 % de l'écran (longues bandes) : elle ne doit pas masquer les flèches
+    const maxW = Math.min(innerWidth >= 760 ? 150 : 96, (innerHeight * 0.3 * nw) / nh);
+    pmini.style.width = `${Math.max(46, maxW)}px`;
     pmv.style.transition = animate && !miniDrag ? "all .5s cubic-bezier(.2,.8,.2,1)" : "none";
     Object.assign(pmv.style, { left: `${(rect.x / nw) * 100}%`, top: `${(rect.y / nh) * 100}%`, width: `${(rect.w / nw) * 100}%`, height: `${(rect.h / nh) * 100}%` });
   }
@@ -199,7 +202,7 @@ export async function viewReader(bookId) {
   const sMin = () => minScale(pvimg.naturalWidth, pvimg.naturalHeight, (TSIZES.find((t) => t.id === P.ts) || TSIZES[2]).px);
   function plan() {
     const rects = rawRects.length ? rawRects : [whole()];
-    const steps = planViews(rects, pvimg.naturalWidth, pvimg.naturalHeight, innerWidth, innerHeight, sMin(), prtl(), rawRects.length ? 6 : 4);
+    const steps = planViews(rects, pvimg.naturalWidth, pvimg.naturalHeight, innerWidth, innerHeight, sMin(), prtl(), bandsFn);
     panels = rawRects.length || steps.length > 1 ? steps : [];
   }
   function showPanelsPage(atEnd) {
@@ -208,6 +211,7 @@ export async function viewReader(bookId) {
     const ready = () => {
       Object.assign(pvimg.style, { width: `${pvimg.naturalWidth}px`, height: `${pvimg.naturalHeight}px` });
       rawRects = detectPanels(pvimg, prtl(), `${bookId}:${page}`); detected = rawRects.length;
+      bandsFn = P.ts ? makeBands(pvimg) : null;
       plan();
       if (!panels.length) panelIdx = -1;
       else if (atEnd) panelIdx = panels.length - 1;

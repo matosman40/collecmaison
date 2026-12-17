@@ -1,7 +1,7 @@
 // Service worker : rend l'appli installable et garde l'interface en cache (jamais les données).
-const CACHE = "collecmaison-v34";
+const CACHE = "collecmaison-v35";
 const SHELL = ["/", "/static/css/app.css?v=3", "/static/js/main.js?v=3", "/static/js/core.js", "/static/js/library.js", "/static/js/item.js", "/static/js/scan.js",
-  "/static/js/reading.js", "/static/js/pages.js", "/static/js/barcode.js", "/static/js/reader.js", "/static/js/panels.js", "/static/js/spines.js", "/static/js/video.js", "/static/js/shelf.js", "/static/vendor/zxing.min.js", "/static/icon-192.png", "/static/fonts/inter.woff2", "/static/fonts/fraunces.woff2"];
+  "/static/js/reading.js", "/static/js/pages.js", "/static/js/barcode.js", "/static/js/reader.js", "/static/js/panels.js", "/static/js/textfit.js", "/static/js/spines.js", "/static/js/video.js", "/static/js/shelf.js", "/static/vendor/zxing.min.js", "/static/icon-192.png", "/static/fonts/inter.woff2", "/static/fonts/fraunces.woff2"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).catch(() => {})); self.skipWaiting(); });
 self.addEventListener("activate", (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k))))); self.clients.claim(); });
 self.addEventListener("fetch", (e) => {

@@ -358,6 +358,9 @@ table.data tfoot td { position: sticky; bottom: 0; background: #1d1813; font-wei
 @keyframes rin-u { from { opacity: .2; transform: translateY(60px); } } @keyframes rin-d { from { opacity: .2; transform: translateY(-60px); } }
 .reader .pv { position: absolute; inset: 0; overflow: hidden; z-index: 1; background: #000; }
 .reader .pv img { position: absolute; left: 0; top: 0; transform-origin: 0 0; max-width: none; max-height: none; will-change: transform; }
+.reader .pspin { position: absolute; left: 50%; top: 50%; width: 30px; height: 30px; margin: -15px 0 0 -15px; border-radius: 50%; border: 3px solid rgba(255,255,255,.16); border-top-color: var(--gold); pointer-events: none; z-index: 3; opacity: 0; visibility: hidden; }
+.reader .pspin.on { visibility: visible; animation: spin .8s linear infinite, pspin-in .25s .3s forwards; }
+@keyframes pspin-in { to { opacity: 1; } }
 .reader .pmask { position: absolute; border-radius: 6px; pointer-events: none; box-shadow: 0 0 0 9999px rgba(0,0,0,.9); outline: 1px solid rgba(255,255,255,.07); }
 .reader .ibtn.on { background: var(--gold); color: #1d1408; border-color: var(--gold); }
 .mode-li.on { border-color: var(--gold); background: rgba(232,176,74,.08); }

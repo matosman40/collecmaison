@@ -67,16 +67,18 @@ function dil(outS, w, h, R) {
   for (let x = 0; x < w; x++) { let r = -1e9; for (let y = 0; y < h; y++) { if (t[y * w + x]) r = y; if (y - r <= R) o[y * w + x] = 1; } r = 1e9; for (let y = h - 1; y >= 0; y--) { if (t[y * w + x]) r = y; if (r - y <= R) o[y * w + x] = 1; } }
   return o;
 }
-// image de découpe d'une bulle (opaque à l'intérieur), créée à la demande
+// pixels de la découpe (opaque à l'intérieur, bord adouci) : préparés dans le fil d'analyse, pour ne rien coûter pendant la lecture
+export function bubblePixels({ m, bw, bh }) {
+  const px = new Uint8ClampedArray(bw * bh * 4);
+  for (let y = 0, i = 0; y < bh; y++) for (let x = 0; x < bw; x++, i++) {
+    let s = 0, n = 0; for (let v = -1; v <= 1; v++) for (let u = -1; u <= 1; u++) if (x + u >= 0 && x + u < bw && y + v >= 0 && y + v < bh) { n++; s += m[i + v * bw + u]; }
+    px[i * 4 + 3] = (255 * s) / n;
+  }
+  return px;
+}
 export function bubbleCanvas(b) {
   if (!b.mask) return null;
   if (b.cv) return b.cv;
-  const { m, bw, bh } = b.mask, cv = document.createElement("canvas"); cv.width = bw; cv.height = bh;
-  const g = cv.getContext("2d"), im = g.createImageData(bw, bh);
-  // bord adouci : la découpe reste nette même très agrandie
-  for (let y = 0, i = 0; y < bh; y++) for (let x = 0; x < bw; x++, i++) {
-    let s = 0, n = 0; for (let v = -1; v <= 1; v++) for (let u = -1; u <= 1; u++) if (x + u >= 0 && x + u < bw && y + v >= 0 && y + v < bh) { n++; s += m[i + v * bw + u]; }
-    im.data[i * 4 + 3] = (255 * s) / n;
-  }
-  g.putImageData(im, 0, 0); b.cv = cv; return cv;
+  const { bw, bh } = b.mask, cv = document.createElement("canvas"); cv.width = bw; cv.height = bh;
+  cv.getContext("2d").putImageData(new ImageData(b.mask.px || bubblePixels(b.mask), bw, bh), 0, 0); b.mask.px = null; b.cv = cv; return cv;
 }

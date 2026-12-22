@@ -342,7 +342,8 @@ table.data tfoot td { position: sticky; bottom: 0; background: var(--s2); font-w
 @keyframes rin-l { from { opacity: .2; transform: translateX(40px); } } @keyframes rin-r { from { opacity: .2; transform: translateX(-40px); } }
 @keyframes rin-u { from { opacity: .2; transform: translateY(60px); } } @keyframes rin-d { from { opacity: .2; transform: translateY(-60px); } }
 .reader .pv { position: absolute; inset: 0; overflow: hidden; z-index: 1; background: #000; }
-.reader .pv img { position: absolute; left: 0; top: 0; transform-origin: 0 0; max-width: none; max-height: none; will-change: transform; }
+.reader .pv .pw { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; backface-visibility: hidden; }
+.reader .pv .pw > * { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; user-select: none; -webkit-user-drag: none; -webkit-touch-callout: none; }
 .reader .pspin { position: absolute; left: 50%; top: 50%; width: 30px; height: 30px; margin: -15px 0 0 -15px; border-radius: 50%; border: 3px solid rgba(255,255,255,.16); border-top-color: var(--gold); pointer-events: none; z-index: 3; opacity: 0; visibility: hidden; }
 .reader .pspin.on { visibility: visible; animation: spin .8s linear infinite, pspin-in .25s .3s forwards; }
 @keyframes pspin-in { to { opacity: 1; } }
@@ -536,7 +537,6 @@ body.reading main { padding: 0; max-width: none; }
 /* mini-page (lecture vignette par vignette) */
 .reader .pmini { position: absolute; z-index: 5; right: 12px; bottom: calc(var(--safe-b) + 84px); width: 96px; border-radius: 8px; overflow: hidden; background: #111;
   box-shadow: 0 8px 24px rgba(0,0,0,.6), 0 0 0 1px rgba(255,255,255,.12); opacity: .92; touch-action: none; cursor: grab; transition: opacity .25s; }
-.reader .pmini:active { cursor: grabbing; opacity: 1; }
 .reader .pmini img { width: 100%; height: 100%; object-fit: fill; display: block; opacity: .72; pointer-events: none; user-select: none; }
 .reader .pmini .pmv { position: absolute; border: 2px solid var(--gold2); border-radius: 3px; background: rgba(232,185,95,.18); box-shadow: 0 0 0 999px rgba(0,0,0,.35); pointer-events: none; }
 @media (min-width: 760px) { .reader .pmini { width: 150px; left: 14px; right: auto; bottom: 90px; } }

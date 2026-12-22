@@ -7,6 +7,7 @@
 
 import { findBubbles } from "./bubbles.js";
 
+const mkCanvas = (w, h) => { if (typeof document === "undefined") return new OffscreenCanvas(w, h); const c = document.createElement("canvas"); c.width = w; c.height = h; return c; };
 const cache = new Map();                      // clé de page -> analyse (quelques pages seulement)
 export const ZOOM_MAX = 4;
 export const TEXT_PRIOR = 0.0088;             // taille de texte d'une BD courante / hauteur de référence, si rien n'a pu être mesuré
@@ -29,6 +30,9 @@ export function analysePage(img, key) {
   return pg;
 }
 
+// une analyse revenue du fil d'arrière-plan retrouve sa fonction de coût
+export const attachProfile = (pg) => { pg.profile = pg.failed ? () => null : (axis, a, b, c0, c1) => profile(pg, axis, a, b, c0, c1); return pg; };
+
 // ------------------------------------------------------------------------------------------------ mesure du texte
 function analyse(img) {
   const T0 = performance.now(), tm = {}; const mark = (k) => { tm[k] = performance.now() - T0; };
@@ -36,7 +40,7 @@ function analyse(img) {
   if (!W0 || !H0) return null;
   const sc = Math.min(1, 1100 / W0, Math.sqrt(2.6e6 / (W0 * H0)));
   const w = Math.max(16, Math.round(W0 * sc)), h = Math.max(16, Math.round(H0 * sc));
-  const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+  const cv = mkCanvas(w, h);
   const g = cv.getContext("2d", { willReadFrequently: true });
   g.imageSmoothingQuality = "high";
   g.drawImage(img, 0, 0, w, h);
@@ -410,13 +414,14 @@ function assign(cores, pg) {
 
 // rects : cases dans l'ordre de lecture ; pg : analyse de la page ; W,H : place disponible ; T : taille de texte visée (px CSS), 0 = case entière.
 // Chaque étape : x,y,w,h = ce qui doit tenir à l'écran (case + bulles qui débordent) ; core / poly = la case ; holes = bulles à laisser visibles.
-export function planViews(rects, pg, W, H, T, rtl, zoomMax = ZOOM_MAX) {
+export function planViews(rects, pg, W, H, T, rtl, zoomMax = ZOOM_MAX, tol = 0.9, only = -1) {
   const pad = Math.min(W, H) * 0.02, AW = W - 2 * pad, AH = H - 2 * pad;
   const steps = [], W0 = pg ? pg.W0 : 1e9, H0 = pg ? pg.H0 : 1e9;
   const cores = rects.map((r) => ({ x0: r.x, y0: r.y, x1: r.x + r.w, y1: r.y + r.h }));
   const own = pg ? assign(cores, pg) : cores.map(() => []);
   const union = (c, bs) => { const u = { ...c }; for (const b of bs) { u.x0 = Math.min(u.x0, b.x0); u.y0 = Math.min(u.y0, b.y0); u.x1 = Math.max(u.x1, b.x1); u.y1 = Math.max(u.y1, b.y1); } return { x: Math.max(0, u.x0), y: Math.max(0, u.y0), w: Math.min(W0, u.x1) - Math.max(0, u.x0), h: Math.min(H0, u.y1) - Math.max(0, u.y0) }; };
   rects.forEach((r0, root) => {
+    if (only >= 0 && root !== only) return;
     const core = cores[root], bs = own[root], r = union(core, bs), R = { x: r0.x, y: r0.y, w: r0.w, h: r0.h };
     const base = { R, root, core, poly: r0.poly || null, asc: pg ? pg.sc : 1 };
     const single = () => steps.push({ ...r, ...base, holes: bs, part: 0, parts: 1 });
@@ -425,11 +430,11 @@ export function planViews(rects, pg, W, H, T, rtl, zoomMax = ZOOM_MAX) {
     if (cap === null && pg.fb && pg.glyphs < 12) cap = pg.fb;           // aucun texte mesuré sur la page : repli (voir le lecteur)
     if (!cap) return single();
     const need = Math.min(3, T / cap), fit = Math.min(AW / r.w, AH / r.h, zoomMax);
-    if (fit >= need * 0.9) return single();
+    if (fit >= need * tol) return single();
     let s = need * 0.9, res = null;
     for (let k = 0; k < 5; k++) {
       res = splitCase(pg, r, AW, AH, s, rtl);
-      if (res.length <= 16) break;
+      if (res.length <= (tol < 0.8 ? 3 : 6) || (tol >= 0.8 && s * 0.82 * cap < 7.4 && res.length <= 16)) break;
       s *= 0.82;                                                         // jamais des dizaines de parties : on accepte un texte un peu plus petit
     }
     if (res.length < 2) return single();
@@ -447,6 +452,38 @@ export function planViews(rects, pg, W, H, T, rtl, zoomMax = ZOOM_MAX) {
     });
   });
   return steps;
+}
+
+// Lecture équilibrée : des morceaux de page aussi grands que possible, toujours faits de cases ENTIÈRES (une rangée, une demi-page, la page),
+// tant que le texte reste confortable (minT, px d'écran). Une case trop petite pour ça est montrée seule ; aucune coupe dans un dessin.
+export function planZones(rects, pg, W, H, minT, T, rtl, zoomMax, tol, tablet) {
+  const n = rects.length, W0 = pg.W0, H0 = pg.H0, pad = Math.min(W, H) * 0.024, AW = W - pad, AH = H - pad;
+  const cap = (pg.glyphs >= 12 && pg.cap) || pg.fb || 0, whole = { x: 0, y: 0, w: W0, h: H0 };
+  if (n < 2) { if (tablet || !cap || cap * Math.min(AW / W0, AH / H0) >= minT) return [{ ...whole, clear: 1, root: 0, part: 0, parts: 1, R: whole, n: 1 }]; return planViews(rects.length ? rects : [whole], pg, W, H, T, rtl, zoomMax, tol).map((q) => ({ ...q, clear: 1 })); }
+  const B = rects.map((r) => ({ x0: r.x, y0: r.y, x1: r.x + r.w, y1: r.y + r.h, poly: r.poly || null })), bs = pg.bubbles || [];
+  const box = (i, j) => { const u = { x0: 1e9, y0: 1e9, x1: 0, y1: 0 }; for (let k = i; k <= j; k++) { u.x0 = Math.min(u.x0, B[k].x0); u.y0 = Math.min(u.y0, B[k].y0); u.x1 = Math.max(u.x1, B[k].x1); u.y1 = Math.max(u.y1, B[k].y1); } return u; };
+  const own = (u) => bs.filter((b) => { const cx = (b.t.x0 + b.t.x1) / 2, cy = (b.t.y0 + b.t.y1) / 2; return cx > u.x0 && cx < u.x1 && cy > u.y0 && cy < u.y1; });
+  const zone = (i, j) => {
+    const u = box(i, j);
+    for (let k = 0; k < n; k++) if ((k < i || k > j) && inter(u, B[k]) > 0.12 * (B[k].x1 - B[k].x0) * (B[k].y1 - B[k].y0)) return null;     // empiète sur une autre case
+    const hs = own(u); for (const b of hs) { u.x0 = Math.min(u.x0, b.x0); u.y0 = Math.min(u.y0, b.y0); u.x1 = Math.max(u.x1, b.x1); u.y1 = Math.max(u.y1, b.y1); }
+    const x = Math.max(0, u.x0), y = Math.max(0, u.y0), z = { x, y, w: Math.min(W0, u.x1) - x, h: Math.min(H0, u.y1) - y }; return { z, hs, s: Math.min(AW / z.w, AH / z.h, zoomMax) };
+  };
+  const best = new Array(n + 1).fill(null); best[0] = { c: 0 };
+  for (let j = 1; j <= n; j++) for (let i = j - 1; i >= 0; i--) {
+    if (!best[i]) continue; const q = zone(i, j - 1); if (!q && i !== j - 1) continue;
+    const ok = !cap || (q && q.s * cap >= minT); if (!ok && i !== j - 1) continue;
+    // équilibre : une étape de plus ne vaut le coup que si elle rapproche nettement le texte de la taille voulue
+    const px = q ? q.s * (cap || W0 * 0.0075) : 0, small = q ? Math.max(0, (T || 9) / px - 1) * (j - i) * 1.1 : 0;
+    const c = best[i].c + 1 + (q ? Math.min(2.5, small) : 0.3) + (q ? 0.02 * (T || 9) / px : 0); if (!best[j] || c < best[j].c) best[j] = { c, i, q };
+  }
+  const cut = []; for (let j = n; j > 0; j = best[j].i) cut.unshift([best[j].i, j - 1, best[j].q]);
+  const out = [];
+  for (const [i, j, q] of cut) {
+    if (i === j) { for (const v of planViews(rects, pg, W, H, T, rtl, zoomMax, tol, i)) out.push({ ...v, n: 1 }); continue; }
+    out.push({ ...q.z, lit: B.slice(i, j + 1), holes: q.hs, asc: pg.sc, clear: i === 0 && j === n - 1 ? 1 : 0, root: i, last: j, n: j - i + 1, R: rects[i], part: 0, parts: 1 });
+  }
+  return out;
 }
 
 function splitCase(pg, r, AW, AH, s, rtl) {

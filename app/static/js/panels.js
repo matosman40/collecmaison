@@ -6,8 +6,9 @@
 //    pour un manga (gauche à droite pour une BD) ; une grande case verticale passe avant les petites à côté.
 // Si la page ne s'y prête pas (illustration pleine page), on renvoie [] : la page est montrée entière.
 
-import { cutPage } from "./cuts.js";
+import { seamPage } from "./seams.js";
 
+const mkCanvas = (w, h) => { if (typeof document === "undefined") return new OffscreenCanvas(w, h); const c = document.createElement("canvas"); c.width = w; c.height = h; return c; };
 const cache = new Map();
 let HR = 0;                                         // hauteur de référence (px d'analyse) : une longue bande se règle sur une page normale
 
@@ -28,7 +29,7 @@ function run(img, rtl, pg) {
   const sc = Math.min(1, 720 / W0);
   const w = Math.max(8, Math.round(W0 * sc)), h = Math.max(8, Math.round(H0 * sc));
   HR = Math.min(h, 1.45 * w);
-  const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+  const cv = mkCanvas(w, h);
   const g = cv.getContext("2d", { willReadFrequently: true });
   g.drawImage(img, 0, 0, w, h);
   let px;
@@ -81,11 +82,11 @@ function run(img, rtl, pg) {
 }
 
 function byCuts(img, W0, H0, rtl, pg) {
-  const sc = Math.min(1, (W0 > H0 * 1.1 ? 860 : 520) / W0), w = Math.max(8, Math.round(W0 * sc)), h = Math.max(8, Math.round(H0 * sc));
-  const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+  const sc = Math.min(1, (W0 > H0 * 1.1 ? 1500 : 900) / W0, Math.sqrt(2.4e6 / (W0 * H0))), w = Math.max(8, Math.round(W0 * sc)), h = Math.max(8, Math.round(H0 * sc));
+  const cv = mkCanvas(w, h);
   const g = cv.getContext("2d", { willReadFrequently: true }); g.imageSmoothingQuality = "high"; g.drawImage(img, 0, 0, w, h);
   let L;
-  try { L = cutPage(g.getImageData(0, 0, w, h).data, w, h, rtl, pg && pg.bmap ? pg : null); } catch (e) { return null; }
+  try { L = seamPage(g.getImageData(0, 0, w, h).data, w, h, rtl, pg && pg.bmap ? pg : null).leaves; } catch (e) { return null; }
   const ref = Math.min(h, 1.45 * w), P = [];
   const W = (b) => b.x1 - b.x0, H = (b) => b.y1 - b.y0;
   for (const b of L) if (b.ink + b.bub > 0.015 && W(b) * H(b) > w * ref * 0.0016) P.push(b);

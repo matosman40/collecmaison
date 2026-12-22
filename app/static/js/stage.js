@@ -1,75 +1,60 @@
-// Scène de la lecture vignette par vignette : la page, le voile qui l'entoure, et la case éclairée avec sa vraie forme
-// (cases en biais, bulles qui débordent). Zoom et déplacement libres à la souris ou au doigt.
+// Scène de lecture : une feuille (la page et son voile) que la carte graphique déplace d'un bloc.
+// Rien n'est redessiné pendant un mouvement : le voile est peint une seule fois par étape, dans le repère de la page.
 import { bubbleCanvas } from "./bubbles.js";
 
-const ease = (t) => 1 - Math.pow(1 - t, 3.2);
-const mix = (a, b, t) => a + (b - a) * t;
-
-export function createStage({ img, cv, insets, dim, cap, onView }) {
-  let V = { s: 1, x: 0, y: 0 }, cur = null, prev = null, raf = 0, free = false, veil = 0;
-  const g = cv.getContext("2d"), calm = document.documentElement.dataset.motion === "off";
-  const size = () => { const d = Math.min(2, devicePixelRatio || 1), w = innerWidth, h = innerHeight; if (cv.width !== Math.round(w * d) || cv.height !== Math.round(h * d)) { cv.width = Math.round(w * d); cv.height = Math.round(h * d); cv.style.width = `${w}px`; cv.style.height = `${h}px`; } g.setTransform(d, 0, 0, d, 0, 0); };
+const EASE = "cubic-bezier(.3,.7,.2,1)";
+export function createStage({ img, sheet, veils, insets, dim, cap, onView }) {
+  let V = { s: 1, x: 0, y: 0 }, cur = null, free = false, nw = 1, nh = 1, f = 1, front = 0, anim = null, base = null, raf = 0;
+  const calm = () => document.documentElement.dataset.motion === "off";
+  const css = (v) => `translate3d(${v.x}px, ${v.y}px, 0) scale(${v.s / f})`;
+  const put = (v) => { V = v; sheet.style.transform = css(v); };
+  // position réelle, même au milieu d'un mouvement
+  const live = () => { if (!anim) return V; const m = new DOMMatrixReadOnly(getComputedStyle(sheet).transform); return { s: m.a * f, x: m.e, y: m.f }; };
+  const halt = () => { cancelAnimationFrame(raf); if (anim) { const v = live(); anim.cancel(); anim = null; put(v); } };
   const room = () => { const i = insets(); return { x: i.l, y: i.t, w: Math.max(60, innerWidth - i.l - i.r), h: Math.max(60, innerHeight - i.t - i.b) }; };
+  const all = () => ({ x: 0, y: 0, w: nw, h: nh });
   function fit(r) {
-    const a = room(), pad = Math.min(a.w, a.h) * 0.02, s = Math.min((a.w - 2 * pad) / r.w, (a.h - 2 * pad) / r.h, r.core ? cap() : 9);
+    if (base && r.w === nw && r.h === nh) return base;
+    const a = room(), pad = Math.min(a.w, a.h) * 0.012, s = Math.min((a.w - 2 * pad) / r.w, (a.h - 2 * pad) / r.h, r.w === nw ? 9 : cap());
     return { s, x: a.x + a.w / 2 - (r.x + r.w / 2) * s, y: a.y + a.h / 2 - (r.y + r.h / 2) * s };
   }
-  // découpe la case (et ses bulles) dans le voile
-  function hole(p, alpha) {
-    if (!p || !p.core || alpha <= 0) return;
-    const X = (x) => V.x + x * V.s, Y = (y) => V.y + y * V.s, c = p.core;
-    g.globalAlpha = alpha; g.globalCompositeOperation = "destination-out"; g.fillStyle = g.strokeStyle = "#000";
-    g.save();
-    if (p.win) { g.beginPath(); g.rect(X(p.win.x0), Y(p.win.y0), (p.win.x1 - p.win.x0) * V.s, (p.win.y1 - p.win.y0) * V.s); g.clip(); }
-    g.beginPath();
-    if (p.poly) { p.poly.forEach(([x, y], i) => (i ? g.lineTo(X(x), Y(y)) : g.moveTo(X(x), Y(y)))); g.closePath(); g.lineWidth = 4; g.lineJoin = "round"; g.stroke(); }
-    else g.roundRect(X(c.x0) - 2, Y(c.y0) - 2, (c.x1 - c.x0) * V.s + 4, (c.y1 - c.y0) * V.s + 4, 5);
-    g.fill(); g.restore();
-    for (const b of p.holes || []) {
-      const m = bubbleCanvas(b);
-      if (m) { g.imageSmoothingEnabled = true; g.drawImage(m, X(b.mask.X0 / p.asc), Y(b.mask.Y0 / p.asc), (m.width / p.asc) * V.s, (m.height / p.asc) * V.s); }
-      else { g.beginPath(); g.roundRect(X(b.x0), Y(b.y0), (b.x1 - b.x0) * V.s, (b.y1 - b.y0) * V.s, 8); g.fill(); }
-    }
+  function go(to, ms) {
+    const a = live(); if (anim) { anim.cancel(); anim = null; } cancelAnimationFrame(raf); put(to);
+    if (!ms || calm()) return;
+    const m = sheet.animate([{ transform: css(a) }, { transform: css(to) }], { duration: ms, easing: EASE }); anim = m; m.onfinish = m.oncancel = () => { if (anim === m) anim = null; };
   }
-  function paint(t) {
-    img.style.transform = `translate3d(${V.x}px, ${V.y}px, 0) scale(${V.s})`;
-    size(); g.globalCompositeOperation = "source-over"; g.globalAlpha = 1; g.clearRect(0, 0, innerWidth, innerHeight);
-    if (veil <= 0.004) return;
-    g.fillStyle = `rgba(6,9,8,${veil})`; g.fillRect(0, 0, innerWidth, innerHeight);
-    if (t < 1) hole(prev, 1 - t); hole(cur, t);
-    g.globalCompositeOperation = "source-over"; g.globalAlpha = 1;
+  // voile : la page assombrie, sauf ce qu'on lit (cases avec leur vraie forme, bulles entières)
+  function paint(cv, p) {
+    const q = Math.min(1, 1100 / nw), w = Math.max(1, Math.round(nw * q)), h = Math.max(1, Math.round(nh * q)); if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+    const g = cv.getContext("2d"); g.globalCompositeOperation = "source-over"; g.clearRect(0, 0, w, h);
+    g.fillStyle = "#060908"; g.fillRect(0, 0, w, h); g.globalCompositeOperation = "destination-out"; g.fillStyle = g.strokeStyle = "#000"; g.lineJoin = "round"; g.lineWidth = 5 * q * Math.max(1, nw / 1200);
+    for (const c of p.lit || [{ ...p.core, poly: p.poly }]) { g.beginPath(); if (c.poly) { c.poly.forEach(([x, y], i) => (i ? g.lineTo(x * q, y * q) : g.moveTo(x * q, y * q))); g.closePath(); } else g.rect(c.x0 * q, c.y0 * q, (c.x1 - c.x0) * q, (c.y1 - c.y0) * q); g.fill(); g.stroke(); }
+    for (const b of p.holes || []) { const m = bubbleCanvas(b); if (m) g.drawImage(m, (b.mask.X0 / p.asc) * q, (b.mask.Y0 / p.asc) * q, (m.width / p.asc) * q, (m.height / p.asc) * q); else g.fillRect(b.x0 * q, b.y0 * q, (b.x1 - b.x0) * q, (b.y1 - b.y0) * q); }
   }
-  const target = () => (cur && cur.core ? dim() : 0);
-  function go(to, veilTo, ms) {
-    cancelAnimationFrame(raf);
-    const a = { ...V }, v0 = veil, t0 = performance.now();
-    if (!ms || calm) { V = to; veil = veilTo; paint(1); return; }
-    // zoom interpolé en échelle logarithmique autour du centre de l'écran : le mouvement reste régulier
-    const cx = innerWidth / 2, cy = innerHeight / 2, ax = (cx - a.x) / a.s, ay = (cy - a.y) / a.s, bx = (cx - to.x) / to.s, by = (cy - to.y) / to.s;
-    const step = (now) => {
-      const t = Math.min(1, (now - t0) / ms), e = ease(t), s = Math.exp(mix(Math.log(a.s), Math.log(to.s), e));
-      V = t < 1 ? { s, x: cx - mix(ax, bx, e) * s, y: cy - mix(ay, by, e) * s } : to; veil = mix(v0, veilTo, e); paint(e);
-      if (t < 1) raf = requestAnimationFrame(step);
-    };
-    raf = requestAnimationFrame(step);
-  }
-  const lit = (r, v) => ({ x: v.x + r.x * v.s, y: v.y + r.y * v.s, w: r.w * v.s, h: r.h * v.s });
+  const level = () => (cur && (cur.core || cur.lit) && !cur.clear ? dim(cur) * (free ? 0.4 : 1) : 0);
+  function fade(ms) { veils.forEach((c, i) => { c.style.transition = ms && !calm() ? `opacity ${ms}ms linear` : "none"; c.style.opacity = i === front ? level() : 0; }); }
+  const inside = (v) => { const a = { w: innerWidth, h: innerHeight }, W = nw * v.s, H = nh * v.s, m = 40; return { s: v.s, x: W <= a.w ? (a.w - W) / 2 : Math.max(a.w - W - m, Math.min(m, v.x)), y: H <= a.h ? (a.h - H) / 2 : Math.max(a.h - H - m, Math.min(m, v.y)) }; };
   return {
-    get free() { return free; }, get view() { return V; }, get step() { return cur; }, fit, room,
-    show(p, animate = true) {
-      prev = cur; cur = p; free = false; const to = fit(p); go(to, target(), animate ? 460 : 0); onView && onView(p, lit(p, to), animate);
+    get free() { return free; }, get view() { return V; }, get step() { return cur; }, fit, room, halt,
+    // nouvelle page : la feuille prend la taille de l'image, un point d'image par point d'écran
+    page() { halt(); nw = img.naturalWidth || 1; nh = img.naturalHeight || 1; f = 1 / Math.min(3, Math.max(1, devicePixelRatio || 1)); Object.assign(sheet.style, { width: `${nw * f}px`, height: `${nh * f}px` }); cur = null; free = false; base = null; fade(0); },
+    from(v) { base = v; put(v); },
+    show(p, animate = true, ms = 340) {
+      const same = cur === p; cur = p; free = false;
+      if (!same && (p.core || p.lit) && !p.clear) { front = 1 - front; paint(veils[front], p); }
+      const to = fit(p); go(to, animate ? ms : 0); fade(animate ? 220 : 0); onView && onView(p, { x: to.x + p.x * to.s, y: to.y + p.y * to.s, w: p.w * to.s, h: p.h * to.s });
     },
-    // zoom autour d'un point de l'écran
-    zoom(k, px, py, ms = 0) {
-      const lo = fit({ x: 0, y: 0, w: img.naturalWidth, h: img.naturalHeight }).s * 0.9, s = Math.max(lo, Math.min(8, V.s * k)), q = s / V.s;
-      free = true; go({ s, x: px - (px - V.x) * q, y: py - (py - V.y) * q }, target() * 0.55, ms);
+    zoom(k, px, py, ms = 0) { const v = live(); if (!ms) halt(); const lo = fit(all()).s * 0.8, s = Math.max(lo, Math.min(8, v.s * k)), q = s / v.s, to = { s, x: px - (px - v.x) * q, y: py - (py - v.y) * q }; const was = free; free = true; ms ? go(inside(to), ms) : put(to); if (!was) fade(160); },
+    pan(dx, dy) { halt(); const was = free; free = true; const n = inside({ s: V.s, x: V.x + dx, y: V.y + dy }); put(n); if (!was) fade(160); },
+    // le doigt quitte l'écran : la page continue sur sa lancée
+    glide(vx, vy) {
+      let t0 = performance.now(); const step = (t) => { const d = Math.min(32, t - t0); t0 = t; const k = Math.exp(-d / 260); const n = inside({ s: V.s, x: V.x + vx * d, y: V.y + vy * d }); const stop = Math.abs(n.x - V.x) + Math.abs(n.y - V.y) < 0.15; put(n); vx *= k; vy *= k; if (!stop && Math.hypot(vx, vy) > 0.02) raf = requestAnimationFrame(step); };
+      raf = requestAnimationFrame(step);
     },
-    pan(dx, dy) { free = true; go({ s: V.s, x: V.x + dx, y: V.y + dy }, target() * 0.55, 0); },
-    center(px, py) { free = true; go({ s: V.s, x: innerWidth / 2 - px * V.s, y: innerHeight / 2 - py * V.s }, target() * 0.55, 0); },
-    reset(ms = 320) { if (!cur) return; free = false; const to = fit(cur); go(to, target(), ms); onView && onView(cur, lit(cur, to), true); },
-    // coup d'œil à la page entière, sans voile
-    peek(on) { go(on ? fit({ x: 0, y: 0, w: img.naturalWidth, h: img.naturalHeight }) : fit(cur), on ? 0 : target(), 260); },
-    refresh() { veil = free ? target() * 0.55 : target(); paint(1); },
-    stop() { cancelAnimationFrame(raf); },
+    settle() { const lo = fit(all()).s; if (V.s <= lo * 1.04) return true; go(inside(V), 200); return false; },
+    reset(ms = 280) { if (!cur) return; free = false; go(fit(cur), ms); fade(200); onView && onView(cur, null); },
+    peek(on) { go(on ? fit(all()) : fit(cur), 240); veils.forEach((c, i) => { c.style.transition = "opacity 160ms linear"; c.style.opacity = !on && i === front ? level() : 0; }); },
+    refresh() { fade(120); },
+    stop() { halt(); },
   };
 }

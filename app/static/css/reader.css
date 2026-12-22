@@ -2,7 +2,7 @@
 .reader { --sab: env(safe-area-inset-bottom, 0px); --sat: env(safe-area-inset-top, 0px); background: #070a09; touch-action: none; }
 .reader.web { touch-action: pan-y pinch-zoom; }
 .reader .pv { background: #070a09; }
-.reader .pfx { position: absolute; inset: 0; pointer-events: none; }
+.reader .pfx { pointer-events: none; opacity: 0; will-change: opacity; }
 .reader .zone { z-index: 2; }
 .reader svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 .reader .ui.top { gap: 8px; padding-bottom: 34px; }
@@ -43,7 +43,7 @@
 .reader:not(.docked):not(.web) .stage.fit-screen img { max-width: calc(100vw - 156px); } .reader:not(.docked):not(.web) .stage.fit-screen.double img { max-width: calc(50vw - 78px); }
 .reader .ui.bot { padding-left: 92px; padding-right: 92px; } .reader.docked .ui.bot { padding-left: 18px; padding-right: 18px; }
 /* mini-page */
-.reader .pmini { inset: auto; bottom: auto; right: auto; z-index: 3; border-radius: 5px; opacity: .95; box-shadow: 0 0 0 1px rgba(255,255,255,.16), 0 10px 26px rgba(0,0,0,.5); }
+.reader .pmini { inset: auto; bottom: auto; right: auto; z-index: 3; pointer-events: none; border-radius: 5px; opacity: .95; box-shadow: 0 0 0 1px rgba(255,255,255,.16), 0 10px 26px rgba(0,0,0,.5); }
 .reader .pmini img { opacity: .8; } .reader .pmini .pmv { border-color: var(--gold); border-radius: 2px; background: none; }
 .pmap .pm { border-width: 2px; border-color: var(--gold); background: rgba(217,169,78,.12); } .pmap .pm:hover, .pmap .pm.on { background: rgba(217,169,78,.3); }
 @media (max-width: 559px) { .reader .ibtn.big { display: none !important; } .reader .ui.top { padding-left: 10px; padding-right: 10px; } }
@@ -88,3 +88,13 @@ body.reading .pop { z-index: 97; }
 @keyframes shut { from { transform: rotateY(-120deg); } } @keyframes shutR { from { transform: rotateY(120deg); } }
 .ec-bk b { position: absolute; right: -16px; bottom: 14px; display: flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 7px; background: var(--gold); color: #17120a; font-weight: 640; font-size: 15px; animation: stamp .32s .74s cubic-bezier(.2,.9,.3,1.3) both; } @keyframes stamp { from { opacity: 0; transform: scale(1.9) rotate(-9deg); } }
 @media (max-height: 519px) { .ec-bk { display: none; } }
+
+/* façon de lire : trois cartes */
+.gd { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.gd button { display: grid; gap: 5px; align-content: start; text-align: left; padding: 13px 12px; border-radius: 12px; border: 1px solid var(--line); background: transparent; color: inherit; cursor: pointer; font: inherit; }
+.gd button svg { width: 22px; height: 22px; } .gd b { font-size: 14px; } .gd span { font-size: 12px; line-height: 1.35; opacity: .72; }
+.gd button.on { border-color: var(--gold); box-shadow: inset 0 0 0 1px var(--gold); } .gd button.on svg { color: var(--gold); }
+@media (max-width: 480px) { .gd { grid-template-columns: 1fr; } .gd button { grid-template-columns: 26px 1fr; column-gap: 10px; } .gd button svg { grid-row: span 2; align-self: center; } }
+/* tablette tenue droite : barre du bas confortable, au doigt */
+@media (min-width: 700px) { .reader.docked #dk-l, .reader.docked #dk-r { width: 128px; } .reader.docked .dk-m { max-width: 420px; margin: 0 auto; } }
+.reader.docked .dk-m { grid-template-columns: minmax(0, 1fr); overflow: hidden; } .reader.docked .segs { min-width: 0; overflow: hidden; justify-content: center; }

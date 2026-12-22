@@ -26,7 +26,7 @@ from . import bookcheck
 from .config import get as cfg
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
-VERSION = "3.1.0"
+VERSION = "3.2.0"
 BUILD = os.environ.get("BUILD_SHA", "")[:7]
 BUILD_DATE = os.environ.get("BUILD_DATE", "")  # ex : 2026-12-15T13:20 (heure de Paris), posé par GitHub Actions
 
@@ -294,6 +294,30 @@ async def get_item(item_id: int):
     if not it:
         raise HTTPException(404)
     return it
+
+
+@app.get("/api/items/{item_id}/links")
+async def item_links(item_id: int):
+    """Ce qu'on peut faire depuis la fiche : lire ce tome sur Komga, compléter la série."""
+    with db.connect() as c:
+        it = db.row_to_dict(c.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone())
+        if not it:
+            raise HTTPException(404)
+        if it["category"] not in BOOKISH or it.get("status") == "sold":
+            return {}
+        rows = [db.row_to_dict(r) for r in c.execute("SELECT * FROM items WHERE category=? AND status IN ('owned','for_sale','wishlist') ORDER BY title", (it["category"],))]
+    kids.assign(rows)
+    key = next((_series_key(r) for r in rows if r["id"] == item_id), "")
+    if not key:
+        return {}
+    g = await biblio_group(it["category"], key)
+    out, vol = {}, komga.vol_number(it.get("volume"))
+    if g["komga_kind"] == "volumes":
+        ks = [t["komga"] for t in g["tomes"] if t["komga"]]
+        out["book"] = next((b for b in ks if b["number"] == vol), None) if vol else ks[0] if len(ks) == 1 else None
+    if len(g["tomes"]) > 1 or g["missing_physical"]:
+        out["series"] = {"title": g["title"], "category": it["category"], "key": key, "owned": g["physical_count"], "missing": len(g["missing_physical"]), "ranges": g["missing_ranges"]}
+    return out
 
 
 @app.put("/api/items/{item_id}")
@@ -1338,7 +1362,110 @@ async def komga_book(book_id: str):
     except Exception:
         pass
     out["reading"] = resolve_reading(out)
+    out["panel_fixes"] = _panel_fixes(book_id)
     return out
+
+
+# ---------------------------------------------------------------- cases corrigées à la main : {page: [[x, y, w, h, contour?], …]} (fractions de la page)
+def _panel_fixes(book_id):
+    try:
+        return json.loads(db.get_setting(f"pfix:{book_id}") or "{}")
+    except Exception:
+        return {}
+
+
+@app.put("/api/panel-fixes/{book_id}/{page}")
+async def put_panel_fix(book_id: str, page: int, request: Request):
+    """body : {rects: [...]} dans l'ordre de lecture ; null = revenir à la détection automatique"""
+    if not re.fullmatch(r"[\w-]+", book_id) or page < 1:
+        raise HTTPException(400)
+    rects, F, out = (await request.json()).get("rects"), _panel_fixes(book_id), []
+    frac = lambda v: round(min(1.0, max(0.0, float(v))), 5)
+    try:
+        for r in rects or []:
+            x, y, w, h = map(frac, r[:4])
+            if w < 0.01 or h < 0.005:
+                continue
+            poly = [[frac(a), frac(b)] for a, b in r[4]][:40] if len(r) > 4 and r[4] else None
+            out.append([x, y, w, h] + ([poly] if poly else []))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "Cases illisibles")
+    if len(out) > 80:
+        raise HTTPException(400, "Trop de cases sur cette page")
+    if out:
+        F[str(page)] = out
+    else:
+        F.pop(str(page), None)
+    db.set_setting(f"pfix:{book_id}", json.dumps(F))
+    return {"rects": out or None}
+
+
+# ---------------------------------------------------------------- journal de lecture
+@app.post("/api/reading-log")
+async def reading_log(request: Request):
+    """body : {day, book_id, series_id, series, number, pages, seconds, finished} ; s'ajoute au total du jour"""
+    b = await request.json()
+    day, bid = str(b.get("day") or ""), str(b.get("book_id") or "")
+    if not re.fullmatch(r"\d{4}-\d\d-\d\d", day) or not re.fullmatch(r"[\w-]+", bid):
+        raise HTTPException(400)
+    pages, secs = max(0, min(3000, int(b.get("pages") or 0))), max(0, min(86400, int(b.get("seconds") or 0)))
+    with db.connect() as c:
+        c.execute("""INSERT INTO reading_log(day,book_id,series_id,series,number,pages,seconds,finished) VALUES (?,?,?,?,?,?,?,?)
+                     ON CONFLICT(day,book_id) DO UPDATE SET pages=pages+excluded.pages, seconds=seconds+excluded.seconds, finished=MAX(finished,excluded.finished)""",
+                  (day, bid, str(b.get("series_id") or "")[:80], str(b.get("series") or "")[:200], str(b.get("number") or "")[:20], pages, secs, 1 if b.get("finished") else 0))
+    return {"ok": True}
+
+
+async def _next_reads(size=12):
+    """À lire ensuite : la suite des séries commencées, puis des séries jamais ouvertes proches de ce qui est déjà lu."""
+    deck, discover = [], []
+    try:
+        deck = await komga.on_deck(size)
+    except Exception:
+        pass
+    try:
+        idx = await komga.index()
+        taste = {}
+        for s in idx:
+            if s["read"] or s["in_progress"]:
+                for k in [s["publisher"].lower()] + [a.strip().lower() for a in s["authors"].split(",")]:
+                    if k:
+                        taste[k] = taste.get(k, 0) + 1 + min(5, s["read"]) / 5
+        for s in idx:
+            if s["read"] or s["in_progress"] or not s["books"]:
+                continue
+            au = next((a.strip() for a in s["authors"].split(",") if a.strip().lower() in taste), "")
+            sc = (3 * taste[au.lower()] if au else 0) + taste.get(s["publisher"].lower(), 0)
+            if sc:
+                discover.append((sc, {**s, "why": f"Du même auteur : {au}" if au else f"Aussi chez {s['publisher']}"}))
+        discover = [s for _, s in sorted(discover, key=lambda t: -t[0])[:size]]
+    except Exception:
+        discover = []
+    return {"next": deck, "discover": discover}
+
+
+@app.get("/api/reading-next")
+async def reading_next():
+    return await _next_reads() if komga.configured() else {"next": [], "discover": []}
+
+
+@app.get("/api/reading-stats")
+async def reading_stats():
+    with db.connect() as c:
+        days = [dict(r) for r in c.execute("SELECT day, SUM(pages) pages, SUM(seconds) seconds, SUM(finished) finished FROM reading_log WHERE day >= date('now','-400 days') GROUP BY day ORDER BY day")]
+        top = [dict(r) for r in c.execute("""SELECT series_id, series, SUM(pages) pages, SUM(seconds) seconds, COUNT(DISTINCT book_id) books FROM reading_log
+                WHERE day >= date('now','-90 days') GROUP BY series_id, series HAVING SUM(pages) > 0 ORDER BY pages DESC LIMIT 8""")]
+        first = c.execute("SELECT MIN(day) FROM reading_log").fetchone()[0]
+    lib = {}
+    try:
+        idx = await komga.index()
+        done = [s for s in idx if s["books"] and s["read"] >= s["books"]]
+        lib = {"read": sum(s["read"] for s in idx), "books": sum(s["books"] for s in idx), "finished": len(done), "series": len(idx),
+               "started": sum(1 for s in idx if (s["read"] or s["in_progress"]) and s["read"] < s["books"]),
+               "finished_list": [{k: s[k] for k in ("id", "title", "books", "thumb")} for s in done[:40]]}
+    except Exception:
+        pass
+    return {"days": days, "top": top, "since": first, "library": lib, **(await reading_next())}
 
 
 # ---------------------------------------------------------------- mode de lecture par défaut : série > dossier > bibliothèque

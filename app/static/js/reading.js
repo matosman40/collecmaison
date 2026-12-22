@@ -1,4 +1,6 @@
 // Komga : accueil numérique, fiches série (papier + numérique), liseuse intégrée
+import { nextBook, shelfHTML } from "./bilan.js";
+import { saved, has } from "./offline.js";
 import { $, $$, S, api, esc, eur, toast, sheet, closeSheet, ic, cat, condShort, condLabel, linksHTML, quickLinks, imgOr, view, fakeCover, debounce, readMenu, setRead, popover } from "./core.js";
 import { openItemSheet, fixSheet } from "./item.js";
 
@@ -56,8 +58,10 @@ export async function renderKomgaHome(box, { search = "" } = {}) {
   if (home.in_progress?.length) html += shelf("Continuer la lecture", home.in_progress.map(readingBook).join(""), "reading");
   const ml = Object.entries(marks || {}).flatMap(([id, m]) => m.pages.map((p) => ({ id, p, ...m })));
   if (ml.length) html += `<section class="k-marks"><h2>Marque-pages</h2><div class="chips">${ml.slice(0, 30).map((m) => `<a class="chip" href="#/lire/${esc(m.id)}/${m.p}">${ic("mark")} ${esc(m.title)}, tome ${esc(m.number || "?")}, page ${m.p}</a>`).join("")}</div></section>`;
+  html += `<div id="k-next"></div>`;
   if (home.latest?.length) html += shelf("Ajouts récents", home.latest.map(seriesBook).join(""));
   kb.innerHTML = html + libs.map((l) => `<div data-lib="${l.id}"></div>`).join("");
+  api("/api/reading-next").then((r) => { const el = $("#k-next", kb); if (el && r.next.length) { el.innerHTML = shelfHTML("Que lire ensuite", r.next.map(nextBook).join("")); $$("[data-go]", el).forEach((x) => (x.onclick = (e) => { e.stopPropagation(); location.hash = x.dataset.go; })); } }).catch(() => {});
   for (const l of libs) {
     try {
       const r = await api(`/api/komga/series?${new URLSearchParams({ library_id: l.id, size: 24 })}`);
@@ -70,7 +74,7 @@ export async function renderKomgaHome(box, { search = "" } = {}) {
 
 export async function viewLecture() {
   const v = view();
-  v.innerHTML = `<div class="page-head"><div><h1>Lire</h1><div class="sub">Ta bibliothèque numérique Komga</div></div></div>
+  v.innerHTML = `<div class="page-head"><div><h1>Lire</h1><div class="sub">Ta bibliothèque numérique Komga</div></div><div class="row k-links"><a class="btn" href="#/bilan">${ic("chart")} Mes lectures</a><a class="btn" href="#/telecharges" title="Tomes à lire sans réseau">${ic("download")} Sur cet appareil${saved().length ? ` <b>${saved().length}</b>` : ""}</a></div></div>
     <form class="toolbar" id="kf"><div class="search">${ic("search")}<input class="input" id="kq" type="search" placeholder="Chercher une série…" value="${esc(kState.search)}"></div></form><div id="kbox"></div>`;
   $("#kf").onsubmit = (e) => { e.preventDefault(); kState.search = $("#kq").value.trim(); renderKomgaHome($("#kbox")); };
   $("#kq").oninput = debounce((e) => { const q = e.target.value.trim(); if (q === kState.search || q.length === 1) return; kState.search = q; renderKomgaHome($("#kbox")); }, 280);
@@ -197,7 +201,8 @@ export async function viewSerie(source, a, b) {
     const again = () => window.dispatchEvent(new HashChangeEvent("hashchange"));
     const sm = $("#s-more"); if (sm) sm.onclick = () => {
       const all = async (lu) => { if (!confirm(lu ? `Marquer toute la série « ${d.title} » comme lue dans Komga ?` : `Remettre toute la série « ${d.title} » à non lue ? Les positions de lecture seront effacées.`)) return; try { await api(`/api/komga/series/${k.id}/progress`, { method: "PUT", body: { completed: lu } }); toast(lu ? "Série marquée comme lue" : "Série marquée comme non lue"); again(); } catch (e) { toast(e.message); } };
-      popover(sm, [{ icon: "start", label: "Relire depuis le premier", href: `#/lire/${kItems[0].id}/1` }, kItems.some((x) => !x.completed) && { icon: "check", label: "Tout marquer comme lu", on: () => all(true) }, kItems.some((x) => x.completed || x.page) && { icon: "close", label: "Tout marquer comme non lu", on: () => all(false) }]);
+      const todo = kItems.filter((x) => !x.completed && !has(x.id)).slice(0, chapters ? 10 : 3);
+      popover(sm, [todo.length && { icon: "download", label: todo.length > 1 ? `Télécharger les ${todo.length} prochains ${unit}s` : `Télécharger le ${unit} ${todo[0].number}`, on: () => S.off.download(todo.map((x) => x.id)) }, { icon: "start", label: "Relire depuis le premier", href: `#/lire/${kItems[0].id}/1` }, kItems.some((x) => !x.completed) && { icon: "check", label: "Tout marquer comme lu", on: () => all(true) }, kItems.some((x) => x.completed || x.page) && { icon: "close", label: "Tout marquer comme non lu", on: () => all(false) }]);
     };
     $("#s-add").onclick = () => addTome(d, missing[0] || "");
     const a2 = $("#s-add2"); if (a2) a2.onclick = () => addTome(d, missing[0] || "");
@@ -252,12 +257,13 @@ function tomeSheet(d, t) {
   const sh = sheet(`<h2>${esc(d.title)} — tome ${esc(t.number)}</h2>
     ${t.komga ? `<p class="muted" style="margin-top:-6px">${ic("server")} Sur Komga · ${t.komga.pages} pages${t.komga.completed ? " · ✓ lu" : t.komga.page ? ` · page ${t.komga.page}` : ""}</p>` : ""}
     <p class="muted">${t.physical.length ? `En papier : ${t.physical.map((p) => `${esc(condLabel(p.condition) || "—")}${p.value ? ` (${eur(p.value)})` : ""}`).join(", ")}` : "Tu n'as pas ce tome en papier."}</p>
-    <div class="list">${t.komga ? `<a class="btn sky block" href="#/lire/${t.komga.id}">${ic("play")} ${t.komga.page && !t.komga.completed ? "Reprendre" : "Lire"} maintenant</a><div class="btns">${t.komga.page || t.komga.completed ? `<a class="btn" href="#/lire/${t.komga.id}/1">${ic("start")} Depuis le début</a>` : ""}<button class="btn" id="t-read">${ic(t.komga.completed ? "close" : "check")} ${t.komga.completed ? "Marquer non lu" : "Marquer lu"}</button></div>` : ""}
+    <div class="list">${t.komga ? `<a class="btn sky block" href="#/lire/${t.komga.id}">${ic("play")} ${t.komga.page && !t.komga.completed ? "Reprendre" : "Lire"} maintenant</a><div class="btns">${t.komga.page || t.komga.completed ? `<a class="btn" href="#/lire/${t.komga.id}/1">${ic("start")} Depuis le début</a>` : ""}<button class="btn" id="t-off">${has(t.komga.id) ? `${ic("trash")} Retirer de l'appareil` : `${ic("download")} Télécharger`}</button><button class="btn" id="t-read">${ic(t.komga.completed ? "close" : "check")} ${t.komga.completed ? "Marquer non lu" : "Marquer lu"}</button></div>` : ""}
       ${t.physical.map((p) => `<a class="btn block" href="#/item/${p.id}">Ma fiche papier (${esc(condShort(p.condition) || "—")})</a><button class="btn block t-fix" data-id="${p.id}">${ic("fix")} Corriger titre / jaquette de ce tome</button>`).join("")}
       <button class="btn block" id="t-add">${ic("plus")} ${t.physical.length ? "Ajouter un autre exemplaire" : "Je l'ai en papier"}</button>
       ${!t.physical.length && !(t.wish || []).length ? `<button class="btn block" id="t-wish">${ic("star")} Ajouter à mes envies</button>` : ""}
       ${(t.wish || []).map((w) => `<a class="btn block" href="#/item/${w.id}">${ic("star")} Dans mes envies</a>`).join("")}
       <div class="h3" style="margin-top:8px">Prix en occasion</div>${linksHTML(quickLinks(`${d.title} tome ${t.number}`, d.category))}</div>`);
+  const tf = $("#t-off", sh); if (tf) tf.onclick = () => { closeSheet(); has(t.komga.id) ? S.off.remove(t.komga.id).then(() => toast("Supprimé de cet appareil")) : S.off.download([t.komga.id]); };
   const tr = $("#t-read", sh); if (tr) tr.onclick = () => { closeSheet(); setRead({ ...t.komga, series_title: d.title }, t.komga.completed ? "non" : "lu", () => window.dispatchEvent(new HashChangeEvent("hashchange"))); };
   $("#t-add", sh).onclick = () => addTome(d, t.number);
   $$(".t-fix", sh).forEach((bt) => (bt.onclick = async () => { const it = await api(`/api/items/${bt.dataset.id}`); closeSheet(true); fixSheet(it, () => window.dispatchEvent(new HashChangeEvent("hashchange"))); }));

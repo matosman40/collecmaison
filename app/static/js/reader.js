@@ -3,6 +3,8 @@
 import { $, $$, api, esc, toast, sheet, closeSheet, ic, view, S, popover } from "./core.js";
 import { detectPanels, hasPanels } from "./panels.js";
 import { createStage } from "./stage.js";
+import { editPanels } from "./paneledit.js";
+import { has, download, remove, waiting, pending, holdProgress, dropProgress, logReading, autoClean } from "./offline.js";
 import { analysePage, hasPage, planViews, TEXT_PRIOR } from "./textfit.js";
 
 const MODES = [
@@ -58,6 +60,8 @@ export async function viewReader(bookId, at = "") {
 
   // un tome déjà lu reste « lu » quand on le rouvre : la position de relecture est gardée sur cet appareil
   const again = () => { try { return JSON.parse(localStorage.getItem("cm.again") || "{}"); } catch (e) { return {}; } };
+  const held = pending(bookId);                 // position lue sans réseau, pas encore envoyée
+  if (held) { if (held.completed) b.completed = true; else b.page = Math.max(held.page, b.page || 0); }
   let done = !!b.completed;
   const asked = at === "fin" ? total : parseInt(at, 10) || 0;
   let page = Math.max(1, Math.min(total, asked || (done ? again()[bookId] || 1 : b.page || 1)));
@@ -97,9 +101,18 @@ export async function viewReader(bookId, at = "") {
   const flush = () => {
     clearTimeout(saveT); if (!pend) return; const body = pend; pend = null;
     return fetch(`/api/komga/books/${bookId}/progress`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), keepalive: true })
-      .then((r) => { if (!r.ok) throw 0; warned = false; }).catch(() => { if (!warned) { warned = true; toast("Progression non enregistrée : Komga ne répond pas"); } });
+      .then((r) => { if (!r.ok) throw 0; warned = false; dropProgress(bookId); }).catch(() => { holdProgress(bookId, body); if (!warned) { warned = true; toast("Pas de connexion : ta page est gardée ici et partira vers Komga plus tard"); } });
+  };
+  // journal de lecture : une page compte si on y reste un peu ; le temps s'arrête après 3 minutes sans avancer
+  const seen = new Set(); let sent = 0, secs = 0, beatT = performance.now(), seenT, fin = 0;
+  const beat = () => { const t = performance.now(); if (!document.hidden) secs += Math.min(180, (t - beatT) / 1000); beatT = t; };
+  const flushLog = () => {
+    beat(); const pages = seen.size - sent; if (pages <= 0 && !fin) return;
+    logReading({ day: new Date().toLocaleDateString("sv"), book_id: bookId, series_id: b.series_id || "", series: b.series_title || b.title, number: b.number || "", pages: Math.max(0, pages), seconds: Math.round(secs), finished: fin === 1 });
+    sent = seen.size; secs = 0; if (fin === 1) fin = 2;
   };
   const save = (n) => {
+    clearTimeout(seenT); const now = isDouble() ? spreadOf(n) : [n]; seenT = setTimeout(() => now.forEach((x) => seen.add(x)), 1200);
     if (done) { const a = again(); if (n >= total) delete a[bookId]; else a[bookId] = n; try { localStorage.setItem("cm.again", JSON.stringify(a)); } catch (e) {} return; }
     if (n === 1 && !b.page && !moved) return;   // tome seulement ouvert : il n'entre pas dans les lectures en cours
     moved = true; pend = { page: n, completed: n >= total }; clearTimeout(saveT); saveT = setTimeout(flush, 800);
@@ -159,7 +172,7 @@ export async function viewReader(bookId, at = "") {
     sh.onclick = (e) => { const t = e.target.closest("[data-n]"); if (t) { closeSheet(); jump(+t.dataset.n); } };
     setTimeout(() => $(".pg-grid .on", sh)?.scrollIntoView({ block: "center" }), 60);
   };
-  const keysSheet = () => sheet(`<h2>Raccourcis clavier</h2><dl class="kv keys">${[["← →", "Avancer ou reculer, dans le sens de lecture"], ["Espace", "Suivant"], ["Début / Fin", "Première ou dernière page"], ["G", "Toutes les pages"], ["B", "Poser ou retirer un marque-page"], ["Retour arrière", "Revenir où tu étais avant un saut"], ["P / N", "Tome précédent ou suivant"], ["V", "Case par case"], ["C", "Toutes les cases de la page"], ["+  −  0", "Zoomer, dézoomer, recadrer (case par case)"], ["F", "Plein écran"], ["Échap", "Quitter la lecture"]].map(([k, t]) => `<dt>${k}</dt><dd>${t}</dd>`).join("")}</dl>`);
+  const keysSheet = () => sheet(`<h2>Raccourcis clavier</h2><dl class="kv keys">${[["← →", "Avancer ou reculer, dans le sens de lecture"], ["Espace", "Suivant"], ["Début / Fin", "Première ou dernière page"], ["G", "Toutes les pages"], ["B", "Poser ou retirer un marque-page"], ["Retour arrière", "Revenir où tu étais avant un saut"], ["P / N", "Tome précédent ou suivant"], ["V", "Case par case"], ["C", "Toutes les cases de la page"], ["E", "Corriger les cases de la page"], ["+  −  0", "Zoomer, dézoomer, recadrer (case par case)"], ["F", "Plein écran"], ["Échap", "Quitter la lecture"]].map(([k, t]) => `<dt>${k}</dt><dd>${t}</dd>`).join("")}</dl>`);
   const mark = async (lu) => {
     clearTimeout(saveT); pend = null;
     try {
@@ -168,6 +181,8 @@ export async function viewReader(bookId, at = "") {
     } catch (e) { toast(e.message); }
   };
   const moreMenu = (btn) => popover(btn, [
+    P.panels && P.mode !== "webtoon" && { icon: "cut", label: "Corriger les cases", on: () => fixPanels() },
+    has(bookId) ? { icon: "trash", label: "Supprimer de cet appareil", on: () => remove(bookId).then(() => toast("Supprimé de cet appareil")) } : { icon: "download", label: waiting(bookId) ? "Téléchargement en cours" : "Télécharger sur cet appareil", on: () => download([bookId]) },
     { icon: "start", label: "Reprendre au début", on: restart },
     { icon: done ? "close" : "check", label: done ? "Marquer comme non lu" : "Marquer comme lu", on: () => mark(!done) },
     { icon: "series", label: "Voir la série", on: () => swap(`#/kserie/${b.series_id}`) }, { icon: "home", label: "Accueil", on: () => swap("#/") },
@@ -182,7 +197,7 @@ export async function viewReader(bookId, at = "") {
     $("#r-range", R).value = page; $("#r-mode-l", R).textContent = modeText();
     const q = panels[panelIdx];
     $("#dk-t", R).textContent = P.panels && q ? `Page ${page} · ${detected ? `case ${q.root + 1}` : "vue"}${q.parts > 1 ? ` (${q.part + 1}/${q.parts})` : ""}` : `Page ${sp} sur ${total}`;
-    segs(); acts();
+    beat(); segs(); acts();
     $("#r-panels", R).classList.toggle("on", P.panels);
     arrows();
   };
@@ -197,10 +212,11 @@ export async function viewReader(bookId, at = "") {
   }
 
   // ---------- fin de tome
+  const now1 = () => { seen.add(total); flush(); flushLog(); };
   const closeEnd = () => { $(".endcard", R)?.remove(); ended = false; };
   const endCard = () => {
     if (ended) return;
-    ended = true; save(total);
+    ended = true; save(total); if (!fin) { fin = 1; now1(); }
     const ec = document.createElement("div"); ec.className = "endcard";
     ec.innerHTML = `<div><h2>Tome ${esc(b.number || "")} terminé</h2><p class="muted">${esc(b.series_title || "")}${b.next ? "" : ". C'était le dernier tome disponible."}</p><div class="btns">
       ${b.next ? `<button class="btn primary" id="ec-next">${ic("play")} Lire le tome ${esc(b.next.number || "suivant")}</button>` : ""}
@@ -291,6 +307,14 @@ export async function viewReader(bookId, at = "") {
     }
     return x;
   }
+  // cases corrigées à la main (fractions de la page) : elles remplacent la détection, dans l'ordre choisi
+  const fixes = b.panel_fixes || {};
+  const casesOf = (n, img, m) => (fixes[n] ? fixes[n].map(([x, y, w, h, q]) => ({ x: x * img.naturalWidth, y: y * img.naturalHeight, w: w * img.naturalWidth, h: h * img.naturalHeight, poly: q ? q.map(([a, c]) => [a * img.naturalWidth, c * img.naturalHeight]) : null })) : detectPanels(img, prtl(), `${bookId}:${n}`, m));
+  function fixPanels() {
+    if (!P.panels || loading || !pvimg.naturalWidth) return; if (mapOn) showMap(false);
+    const n = page;
+    editPanels({ bookId, page: n, src: url(n), W: pvimg.naturalWidth, H: pvimg.naturalHeight, rects: rawRects, rtl: prtl(), onDone: (r) => { if (r) fixes[n] = r; else delete fixes[n]; if (page === n) showPage(n, 0); } });
+  }
   const tsPx = () => (TSIZES.find((t) => t.id === P.ts) || TSIZES[2]).px;
   // étapes de lecture : cases détectées (ou page entière si aucune), coupées en parties si leur texte serait trop petit
   function plan() {
@@ -308,7 +332,7 @@ export async function viewReader(bookId, at = "") {
     pfT = setTimeout(() => {
       if (!P.panels || page + 1 !== n) return;
       const im = new Image();
-      const work = () => { try { if (P.panels && page + 1 === n) detectPanels(im, prtl(), `${bookId}:${n}`, getPg(n, im)); } catch (e) {} };
+      const work = () => { try { if (P.panels && page + 1 === n) casesOf(n, im, getPg(n, im)); } catch (e) {} };
       im.onload = () => (window.requestIdleCallback ? window.requestIdleCallback(work, { timeout: 1500 }) : setTimeout(work, 60));
       im.src = url(n);
     }, 700);
@@ -321,7 +345,7 @@ export async function viewReader(bookId, at = "") {
       if (mine !== pageTok) return;
       pspin.classList.remove("on"); pvimg.style.opacity = "";
       pg = getPg(page, pvimg);
-      rawRects = detectPanels(pvimg, prtl(), key, pg); detected = rawRects.length;
+      rawRects = casesOf(page, pvimg, pg); detected = rawRects.length;
       plan();
       if (!panels.length) panelIdx = -1;
       else if (atEnd) panelIdx = panels.length - 1;
@@ -335,7 +359,7 @@ export async function viewReader(bookId, at = "") {
       if (mine !== pageTok) return;
       Object.assign(pvimg.style, { width: `${pvimg.naturalWidth}px`, height: `${pvimg.naturalHeight}px` });
       // page déjà analysée en arrière-plan : affichage immédiat ; sinon on laisse d'abord l'écran se rafraîchir (indicateur), puis on analyse
-      if (hasPanels(key, prtl()) && hasPage(key)) return finish();
+      if ((fixes[page] || hasPanels(key, prtl())) && hasPage(key)) return finish();
       pvimg.style.opacity = "0"; pspin.classList.add("on");
       requestAnimationFrame(() => setTimeout(finish, 20));
     };
@@ -354,6 +378,8 @@ export async function viewReader(bookId, at = "") {
     const cur = panels[panelIdx];
     m.innerHTML = detected ? panels.map((p, i) => p.part === 0 ? `<button class="pm ${cur && cur.root === p.root ? "on" : ""}" data-i="${i}" style="left:${tx + p.R.x * s}px;top:${ty + p.R.y * s}px;width:${p.R.w * s}px;height:${p.R.h * s}px"><span>${p.root + 1}</span></button>` : "").join("")
       : `<div class="pm-none">Aucune case détectée sur cette page : elle s'affiche en entier.</div>`;
+    m.insertAdjacentHTML("beforeend", `<button class="btn pm-fix">${ic("cut")} Corriger les cases</button>`);
+    $(".pm-fix", m).onclick = (e) => { e.stopPropagation(); fixPanels(); };
     m.classList.remove("hidden");
     $$(".pm", m).forEach((bt) => (bt.onclick = (e) => { e.stopPropagation(); panelIdx = +bt.dataset.i; showMap(false); label(); }));
   }
@@ -420,7 +446,7 @@ export async function viewReader(bookId, at = "") {
   // un doigt : glisser = case suivante, ou déplacer la vue si on a zoomé ; deux doigts : zoom ; appui long : page entière
   const pts = new Map(); let sx = null, sy = null, holdT = 0, peeking = false, panned = false;
   const mid = () => { const [a, b] = [...pts.values()]; return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) }; };
-  const onStage = (e) => !e.target.closest(".ui, .dock, .narrow, .pmini, .endcard, .pm");
+  const onStage = (e) => !e.target.closest(".ui, .dock, .narrow, .pmini, .endcard, .pm, .pm-fix");
   const down = (e) => {
     if (!onStage(e)) return;
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (pts.size === 1) panned = false;
@@ -470,6 +496,7 @@ export async function viewReader(bookId, at = "") {
     if (P.panels && (e.key === "+" || e.key === "-")) return scene.zoom(e.key === "+" ? 1.3 : 1 / 1.3, innerWidth / 2, innerHeight / 2, 160);
     if (e.key === "0" && P.panels) return scene.reset();
     if (/^c$/i.test(e.key) && P.panels) return $("#r-map", R).click();
+    if (/^e$/i.test(e.key) && !e.ctrlKey && !e.metaKey) return fixPanels();
     if (/^v$/i.test(e.key)) return $("#r-panels", R).click();
     if (e.key === "f" || e.key === "F") return $("#r-full", R).click();
     if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -566,11 +593,14 @@ export async function viewReader(bookId, at = "") {
     $("#tsz", sh).onclick = (e) => { const bt = e.target.closest("button"); if (!bt) return; $$("#tsz button", sh).forEach((x) => x.classList.toggle("on", x === bt)); setTs(+bt.dataset.t, true); };
     $("#fit", sh).onclick = (e) => { const bt = e.target.closest("button"); if (!bt) return; P.fit = bt.dataset.f; $$("#fit button", sh).forEach((x) => x.classList.toggle("on", x === bt)); persistDevice(); render(); };
   };
+  const onHide = () => { if (document.hidden) { flush(); flushLog(); } else beatT = performance.now(); };
+  document.addEventListener("visibilitychange", onHide); addEventListener("pagehide", flushLog);
   layout(); setUi(true);
   render();
   try { if (!localStorage.getItem("cm.tip.panels") && P.mode !== "webtoon" && !P.panels) { localStorage.setItem("cm.tip.panels", "1"); setTimeout(() => toast("Bouton « Cases » en haut : lis case par case"), 900); } } catch (e) {}
   cleanup = () => {
-    scene.stop(); flush(); $(".pop")?.remove();
+    scene.stop(); clearTimeout(seenT); if (page && performance.now() - beatT > 1200) seen.add(page); flush(); flushLog(); $(".pop")?.remove(); $(".pe")?.remove();
+    document.removeEventListener("visibilitychange", onHide); removeEventListener("pagehide", flushLog); if (fin) autoClean(bookId);
     removeEventListener("keydown", onKey); removeEventListener("resize", onResize); clearTimeout(uiT); document.body.classList.remove("reading");
     document.removeEventListener("fullscreenchange", onFs); document.removeEventListener("webkitfullscreenchange", onFs);
     try { if (isFs()) Promise.resolve((document.exitFullscreen || document.webkitExitFullscreen).call(document)).catch(() => {}); } catch (e) {}

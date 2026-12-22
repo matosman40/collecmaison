@@ -129,6 +129,13 @@ export async function viewItem(id) {
     it.purchase_price != null && ["Acheté", eur(it.purchase_price) + (it.purchase_date ? ` le ${new Date(it.purchase_date).toLocaleDateString("fr-FR")}` : "")],
     it.status === "sold" && it.sale_price != null && ["Vendu", eur(it.sale_price)], ["Ajouté le", esc((it.created_at || "").slice(0, 10).split("-").reverse().join("/"))]].filter(Boolean);
   const gain = it.estimated_value != null && it.purchase_price != null ? (it.estimated_value - it.purchase_price) * it.quantity : null;
+  // bouton principal : ce qu'on a le plus de chances de vouloir faire avec cet objet
+  const BOOK = ["livre", "manga", "bd", "livre_enfant", "livre_bebe", "magazine"].includes(c);
+  const mainAct = (l) => (it.status === "wishlist" ? `<button class="btn primary" id="b-got">${ic("check")} Je l'ai trouvé</button>`
+    : it.status === "for_sale" ? `<button class="btn primary" data-m="sold">${ic("euro")} Marquer comme vendu</button>`
+    : l?.book ? `<a class="btn primary" href="#/lire/${l.book.id}">${ic("play")} ${l.book.page && !l.book.completed ? `Reprendre page ${l.book.page}` : l.book.completed ? "Relire" : "Lire"}</a>`
+    : l?.series ? `<a class="btn primary" href="#/serie/${l.series.category}/${encodeURIComponent(l.series.key)}">${ic("series")} Voir la série</a>`
+    : it.status === "sold" || (BOOK && !l) ? "" : `<button class="btn primary" data-m="sell">${ic("tag")} Mettre en vente</button>`);
   v.innerHTML = `
     <div class="hero"><div class="blur" style="background-image:url('${esc(x.backdrop || src)}')"></div>
       <div class="in"><div class="cover3d"><div class="cv ${shape} ${["box", "card"].includes(shape) ? "contain" : ""} ${c === "film" ? caseOf(it.platform)?.cls || "" : ""}" data-label="${c === "film" ? esc(caseOf(it.platform)?.label || "") : ""}" id="cv">${src ? `<img src="${esc(src)}" alt="">` : fakeCover(it.title, it.subtitle)}<div class="shine"></div></div></div>
@@ -137,7 +144,9 @@ export async function viewItem(id) {
           <div class="by">${esc([it.subtitle, it.platform, it.publisher, it.year].filter(Boolean).join(" · "))}</div>
           <div class="badges">${it.condition ? `<span class="badge ${condClass(it.condition)}">${esc(condLabel(it.condition))}</span>` : ""}${it.completeness ? `<span class="badge">${esc(complLabel(it.completeness))}</span>` : ""}
             ${x.verified ? `<span class="badge ok" title="Fiche vérifiée le ${esc(x.verified.at || "")} : plus modifiée automatiquement">${ic("check")} Vérifiée</span>` : ""}${(x.ratings || []).map((r) => `<span class="badge" title="${esc(r.source)}">★ ${(r.scale === 5 ? r.value : r.scale === 100 ? r.value / 20 : r.value / 2).toFixed(1)}/5</span>`).join("")}${it.quantity > 1 ? `<span class="badge">×${it.quantity}</span>` : ""}${it.grading ? `<span class="badge sky">${esc(it.grading)}</span>` : ""}${it.status !== "owned" ? `<span class="badge sky">${esc(statusLabel(it.status))}</span>` : ""}${it.location ? `<span class="badge">${ic("pin")} ${esc(it.location)}</span>` : ""}</div>
-          <div class="hero-act">${it.status === "wishlist" ? `<button class="btn primary" id="b-got">${ic("check")} Je l'ai trouvé</button>` : ""}<button class="btn ${it.status === "wishlist" ? "" : "primary"}" id="b-edit">${ic("edit")} Modifier</button><button class="btn" id="b-fix">${ic("fix")} Corriger la fiche</button><button class="btn sq" id="b-more" aria-label="Autres actions" title="Autres actions">${ic("more")}</button></div></div></div></div>
+          ${it.estimated_value != null && it.status !== "sold" ? `<button class="hero-val" id="b-val" title="Voir le détail du prix"><b>${eur(it.estimated_value * (it.quantity || 1))}</b><span>${it.quantity > 1 ? `les ${it.quantity}` : "valeur estimée"}</span>${gain != null && Math.abs(gain) >= 0.01 ? `<em class="${gain >= 0 ? "pos" : "neg"}">${gain > 0 ? "+" : ""}${eur(gain)}</em>` : ""}</button>` : ""}
+          <div id="b-serie"></div>
+          <div class="hero-act"><span id="b-main">${mainAct()}</span><button class="btn" id="b-edit">${ic("edit")} Modifier</button><button class="btn sq" id="b-more" aria-label="Autres actions" title="Autres actions">${ic("more")}</button></div></div></div></div>
     <div class="detail"><div>
       ${x.summary ? `<div class="panel"><h3>Résumé</h3><div class="resume clamp" onclick="this.classList.toggle('clamp')">${esc(x.summary)}</div>${x.genres ? `<div class="row" style="margin-top:12px">${x.genres.split(/,\s*/).slice(0, 8).map((g) => `<span class="badge">${esc(g)}</span>`).join("")}</div>` : ""}</div>` : ""}
       ${!src ? `<div class="panel"><h3>${ic("image")} Choisir une image</h3><div id="img-box"></div></div>` : ""}
@@ -163,7 +172,16 @@ export async function viewItem(id) {
       <div class="panel"><h3>Prix réels en occasion</h3>${linksHTML(quickLinks(searchQueryFor(it), c, it.game))}</div>
     </div></div>`;
   tilt($("#cv"));
+  const bindMain = () => { const m = $("#b-main [data-m]"); if (m) m.onclick = () => (m.dataset.m === "sold" ? sold() : forSale()); };
+  bindMain();
+  if (BOOK) api(`/api/items/${id}/links`).catch(() => ({})).then((l) => {
+    const el = $("#b-main"); if (!el || el.closest("main, body") !== $("#b-serie")?.closest("main, body")) return;
+    if (it.status !== "wishlist") { el.innerHTML = mainAct(l); bindMain(); }
+    if (l.series?.missing && it.status !== "sold") $("#b-serie").innerHTML = `<a class="hero-miss" href="#/serie/${l.series.category}/${encodeURIComponent(l.series.key)}">${ic("warn")}<span>${l.series.missing === 1 ? "Il manque 1 tome" : `Il manque ${l.series.missing} tomes`} à ta série</span><b>Compléter</b></a>`;
+  });
+  if ($("#b-val")) $("#b-val").onclick = () => $(".value-card").scrollIntoView({ behavior: "smooth", block: "center" });
   $("#b-more").onclick = (e) => popover(e.currentTarget, [
+    { icon: "fix", label: "Corriger titre et jaquette", on: () => fixSheet(it, reload) },
     ["livre", "manga", "bd", "livre_enfant", "livre_bebe"].includes(c) && { icon: "refresh", label: "Réanalyser la fiche", on: () => analyseSheet(it, reload) },
     it.status !== "wishlist" && it.status !== "sold" && { icon: "tag", label: it.status === "for_sale" ? "Retirer de la vente" : "Mettre en vente", on: () => forSale() },
     it.status !== "sold" && it.status !== "wishlist" && { icon: "euro", label: "Marquer comme vendu", on: () => sold() },
@@ -176,7 +194,6 @@ export async function viewItem(id) {
   $("#b-enr").onclick = async (e) => { e.target.disabled = true; e.target.textContent = "Recherche…";
     try { await api(`/api/items/${id}/enrich`, { method: "POST" }); toast("Fiche complétée "); reload(); } catch (err) { toast(err.message); e.target.disabled = false; } };
   $("#b-edit").onclick = () => editSheet(it, reload);
-  $("#b-fix").onclick = () => fixSheet(it, reload);
   if ($("#img-box")) loadImageChoices($("#img-box"), it, reload);
   const sold = () => {
     const sh = sheet(`<h2>Marquer comme vendu</h2><div class="field"><label>Prix de vente (€)</label><input class="input" id="sp" inputmode="decimal" value="${esc(it.estimated_value ?? "")}"></div>

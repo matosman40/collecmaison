@@ -102,6 +102,18 @@ CREATE TABLE IF NOT EXISTS ratings_cache (
     fetched TEXT DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS reading_log (
+    day TEXT NOT NULL,
+    book_id TEXT NOT NULL,
+    series_id TEXT DEFAULT '',
+    series TEXT DEFAULT '',
+    number TEXT DEFAULT '',
+    pages INTEGER DEFAULT 0,
+    seconds INTEGER DEFAULT 0,
+    finished INTEGER DEFAULT 0,
+    PRIMARY KEY (day, book_id)
+);
+
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT

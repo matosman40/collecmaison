@@ -9,11 +9,13 @@ import { viewStats, viewWishlist, viewSettings, viewHistory } from "./pages.js";
 import { viewVideo } from "./video.js";
 import { viewQuality } from "./quality.js";
 import { viewHome } from "./home.js";
+import { viewSaved, saved, ready } from "./offline.js";
+import { viewBilan } from "./bilan.js";
 import { openPalette, closePalette, paletteOpen } from "./palette.js";
 
 // [clé, icône, nom, adresse] ; sur téléphone la barre du bas montre les 4 premières + Scanner, le reste est dans Menu
 const NAV = [["accueil", "home", "Accueil", "#/"], ["biblio", "library", "Collection", "#/biblio"], ["lecture", "read", "Lire", "#/lecture"], ["video", "film", "Vidéos", "#/video"], ["envies", "star", "Envies", "#/envies"], ["stats", "chart", "Valeur", "#/stats"]];
-const TITLES = { accueil: "Accueil", biblio: "Collection", lecture: "Lire", video: "Vidéos", scan: "Scanner", envies: "Envies", stats: "Valeur", reglages: "Réglages", historique: "Historique", qualite: "Contrôle des fiches" };
+const TITLES = { accueil: "Accueil", biblio: "Collection", lecture: "Lire", video: "Vidéos", scan: "Scanner", envies: "Envies", stats: "Valeur", reglages: "Réglages", historique: "Historique", qualite: "Contrôle des fiches", telecharges: "Sur cet appareil", bilan: "Mes lectures" };
 // couleur du mur derrière les étagères
 export const WALLS = [["vert", "Vert bibliothèque"], ["nuit", "Nuit"], ["encre", "Bleu encre"], ["prune", "Prune"]];
 export const wall = (v) => { if (v) { try { localStorage.setItem("cm.wall", v); } catch (e) {} document.documentElement.dataset.wall = v; const c = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim(); $('meta[name="theme-color"]').content = c; } return document.documentElement.dataset.wall || "vert"; };
@@ -39,7 +41,7 @@ function buildChrome() {
 }
 function menu(full) {
   const it = (h, i, l, s, a = "") => `<${h ? `a href="${h}"` : `button data-a="${a}"`} class="m-it">${ic(i)}<span><b>${l}</b><small>${s}</small></span></${h ? "a" : "button"}>`;
-  const sh = sheet(`<div class="m-list">${it("#/envies", "star", "Envies", "Ce que tu cherches")}${it("#/stats", "chart", "Valeur", "Estimation, plus-values, exports")}${it("", "plus", "Ajouter à la main", "Sans code-barres", "add")}${it("#/historique", "clock", "Historique des scans", "Tout ce que tu as vérifié")}${it("#/qualite", "check", "Contrôle des fiches", "Titres et jaquettes à valider")}${it("", "phone", "Ouvrir sur un téléphone", "QR code d'accès", "phone")}${it("#/reglages", "gear", "Réglages", S.update ? "Nouvelle version disponible" : full)}</div>`);
+  const sh = sheet(`<div class="m-list">${it("#/envies", "star", "Envies", "Ce que tu cherches")}${it("#/stats", "euro", "Valeur", "Estimation, plus-values, exports")}${it("#/bilan", "chart", "Mes lectures", "Pages lues, que lire ensuite")}${it("#/telecharges", "download", "Sur cet appareil", "Tomes à lire sans réseau")}${it("", "plus", "Ajouter à la main", "Sans code-barres", "add")}${it("#/historique", "clock", "Historique des scans", "Tout ce que tu as vérifié")}${it("#/qualite", "check", "Contrôle des fiches", "Titres et jaquettes à valider")}${it("", "phone", "Ouvrir sur un téléphone", "QR code d'accès", "phone")}${it("#/reglages", "gear", "Réglages", S.update ? "Nouvelle version disponible" : full)}</div>`);
   sh.onclick = (e) => { if (e.target.closest("a")) closeSheet(); };
 }
 
@@ -63,12 +65,15 @@ async function routeInner() {
   if (v !== "scan") await stopCamera();
   if (v !== "lire") { leaveReader(); document.body.classList.remove("reading"); }
   closeSheet(true); closePick(); closePalette();
-  const tab = { "": "accueil", item: "biblio", serie: "biblio", qualite: "biblio", kserie: "lecture", lire: "lecture", historique: "scan" }[v] || v;
+  const tab = { "": "accueil", item: "biblio", serie: "biblio", qualite: "biblio", kserie: "lecture", lire: "lecture", telecharges: "lecture", bilan: "lecture", historique: "scan" }[v] || v;
   $$("[data-v]", document.body).forEach((x) => { if (x.closest("#side, #tabs-bar")) { x.classList.toggle("active", x.dataset.v === tab); x.dataset.v === tab ? x.setAttribute("aria-current", "page") : x.removeAttribute("aria-current"); } });
   document.title = `${TITLES[v || "accueil"] ? `${TITLES[v || "accueil"]} · ` : ""}CollecMaison`;
   document.body.dataset.page = v || "accueil";
   scrollTo(0, 0);
   try {
+    if (v === "telecharges") return await viewSaved(!navigator.onLine);
+    if (!navigator.onLine && v !== "lire") return await viewSaved(true);
+    if (v === "bilan") return await viewBilan();
     if (!v || v === "accueil") return await viewHome();
     if (v === "scan") return await viewScan();
     if (v === "lecture") return await viewLecture();
@@ -77,14 +82,17 @@ async function routeInner() {
     if (v === "lire" && a) return await viewReader(a, b);
     if (v === "envies") return await viewWishlist();
     if (v === "stats") return await viewStats();
-    if (v === "reglages") return await viewSettings();
+    if (v === "reglages") return await viewSettings(a || "");
     if (v === "historique") return await viewHistory();
     if (v === "item" && a) return await viewItem(a);
     if (v === "serie" && a) return await viewSerie("papier", a, b || "");
     if (v === "kserie" && a) return await viewSerie("komga", a);
     if (v !== "biblio") { location.replace("#/"); return; }
     return await viewLibrary();
-  } catch (e) { view().innerHTML = `<div class="empty"><div class="e">${ic("warn")}</div><h3>Cette page n'a pas pu s'ouvrir</h3>${esc(e.message)}<br><br><button class="btn" onclick="location.reload()">Recharger</button></div>`; }
+  } catch (e) {
+    // serveur injoignable : on propose ce qui est sur l'appareil
+    if (e instanceof TypeError && /fetch|load|network/i.test(e.message)) { await ready; if (saved().length) return viewSaved(true); }
+    view().innerHTML = `<div class="empty"><div class="e">${ic("warn")}</div><h3>Cette page n'a pas pu s'ouvrir</h3>${esc(e.message)}<br><br><button class="btn" onclick="location.reload()">Recharger</button></div>`; }
 }
 
 (async function init() {
@@ -94,6 +102,7 @@ async function routeInner() {
   buildChrome();
   addEventListener("hashchange", route);
   addEventListener("cm:changed", invalidateLibrary);
+  addEventListener("online", () => { if ($(".off-note")) route(); });
   addEventListener("keydown", (e) => {
     const typing = e.target.closest && e.target.closest("input, textarea, select, [contenteditable]");
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); paletteOpen() ? closePalette() : openPalette(); }

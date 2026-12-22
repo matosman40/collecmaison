@@ -67,31 +67,67 @@ export async function viewWishlist() {
   $$(".wl-t").forEach((t) => (t.onclick = () => (location.hash = `#/item/${t.dataset.id}`)));
 }
 
-export async function viewSettings() {
+// rubriques : [clé, icône, nom, description, groupes de réglages du serveur]
+const SECS = [["apparence", "image", "Apparence", "Couleur du mur", []], ["telephone", "phone", "Téléphone et accès", "Adresse, QR code", ["Accès à distance"]], ["lecture", "read", "Lecture et Komga", "Liaison Komga, sens de lecture", ["Komga"]], ["plex", "tv", "Vidéos et Plex", "Liaison Plex, bibliothèques", ["Plex"]],
+  ["prix", "euro", "Prix et revente", "eBay, Discogs, frais, marge", ["Prix", "Revente"]], ["fiches", "library", "Fiches et jaquettes", "Bases de livres, films, photos", ["Métadonnées", "Reconnaissance photo"]], ["securite", "lock", "Sécurité", "Mot de passe", ["Sécurité"]], ["systeme", "server", "Système", "Test des services, version", []]];
+const secOf = (g) => (SECS.find((x) => x[4].includes(g)) || SECS[7])[0];
+const flat = (t) => String(t).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+export async function viewSettings(sec = "", force = false) {
   const v = view();
+  if (!force && $("#set") && v._setShow) return v._setShow(sec);
   v.innerHTML = `<div class="page-head"><div><h1>Réglages</h1><div class="sub">Sources de prix et de métadonnées, Komga, Plex, mot de passe</div></div></div><div class="spinner"></div>`;
   const { settings } = await api("/api/settings");
   const groups = [...new Set(settings.map((s) => s.group))];
   const [ks, ps] = await Promise.all([api("/api/komga/status").catch(() => ({})), api("/api/plex/status").catch(() => ({}))]);
   v.innerHTML = `<div class="page-head"><div><h1>Réglages</h1><div class="sub">Tout est gratuit. Les clés restent sur ton serveur.</div></div></div>
+    <div id="set"><div class="set-side"><div class="search">${ic("search")}<input class="input" type="search" id="set-q" placeholder="Chercher un réglage" aria-label="Chercher un réglage"></div>
+      <nav class="set-nav" aria-label="Rubriques">${SECS.map(([k, i, l, d]) => `<a href="#/reglages/${k}" data-k="${k}">${ic(i)}<span><b>${l}</b><small>${d}</small></span>${ic("right")}</a>`).join("")}</nav></div>
+    <div class="set-main"><a class="set-back" href="#/reglages">${ic("back")} Toutes les rubriques</a><h2 class="set-h"></h2><p class="set-none muted" hidden>Aucun réglage ne correspond.</p>
     ${S.update ? `<div class="panel" style="border-color:rgba(239,108,92,.5);background:rgba(239,108,92,.07)"><h3 style="color:var(--red)">Nouvelle version disponible</h3>
       <p style="margin:0 0 8px;font-size:14px">Ton serveur fait tourner <b>${esc(S.update.current)}</b>, la dernière version est <b>${esc(S.update.latest)}</b>. Dans le terminal du serveur :</p>
       <code style="display:block;white-space:pre-wrap;background:var(--s2);padding:10px;border-radius:10px;font-size:12.5px">cd /var/lib/casaos/apps/collecmaison && docker compose pull && docker compose up -d</code>
       <p class="muted" style="font-size:12.5px;margin:8px 0 0">« docker restart » ne suffit pas : il relance l'ancienne image.</p></div>` : ""}
-    <div class="panel"><h3>Couleur du mur</h3><div class="walls" id="walls">${window.__walls.map(([k, l]) => `<button data-w="${k}" class="${window.__wall() === k ? "on" : ""}"><i data-wall="${k}"></i>${l}</button>`).join("")}</div></div>
-    <div class="panel"><h3>Accès depuis le téléphone</h3><div id="pa"><div class="spinner"></div></div></div>
-    <div class="panel"><div class="row" style="margin-bottom:10px"><h3 class="grow" style="margin:0">Tester les API</h3><button class="btn sm primary" id="diag">Tester toutes les API</button></div>
+    <div class="panel" data-sec="apparence"><h3>Couleur du mur</h3><div class="walls" id="walls">${window.__walls.map(([k, l]) => `<button data-w="${k}" class="${window.__wall() === k ? "on" : ""}"><i data-wall="${k}"></i>${l}</button>`).join("")}</div></div>
+    <div class="panel" data-sec="telephone"><h3>Accès depuis le téléphone</h3><div id="pa"><div class="spinner"></div></div></div>
+    <div class="panel" data-sec="systeme"><div class="row" style="margin-bottom:10px"><h3 class="grow" style="margin:0">Tester les services</h3><button class="btn sm primary" id="diag">Tout tester</button></div>
       <p class="muted" style="font-size:13px;margin:0" id="diag-out">Vérifie, depuis ton serveur, que chaque base (livres, musique, objets, cartes, recherche web) répond bien.</p></div>
-    <div class="panel"><div class="row" style="margin-bottom:6px"><h3 class="grow" style="margin:0">Jaquettes</h3><button class="btn sm" id="cov-run">Chercher toutes les jaquettes</button></div>
+    <div class="panel" data-sec="fiches"><div class="row" style="margin-bottom:6px"><h3 class="grow" style="margin:0">Jaquettes</h3><button class="btn sm" id="cov-run">Chercher toutes les jaquettes</button></div>
       <p class="muted" style="font-size:13px;margin:0" id="cov-out">Cherche sur internet une image pour chaque livre qui n'en a pas, et une image différente pour chaque tome d'une série (au lieu de la même partout).</p></div>
-    <div class="panel" id="rd-panel"><h3>Mode de lecture par défaut (Komga)</h3><div id="rd"><div class="loading">…</div></div></div>
-    <form id="sf">${groups.map((g) => `<div class="panel"><div class="row" style="margin-bottom:10px"><h3 class="grow" style="margin:0">${esc(g)}${g === "Komga" ? ` · <span class="${ks.ok ? "ok" : "ko"}" style="text-transform:none;letter-spacing:0">${ks.ok ? `✓ relié (${(ks.libraries || []).length} bibliothèque${(ks.libraries || []).length > 1 ? "s" : ""})` : ks.configured ? "✗ ne répond pas" : "non configuré"}</span>` : ""}${g === "Plex" ? ` · <span class="${ps.ok ? "ok" : "ko"}" style="text-transform:none;letter-spacing:0">${ps.ok ? `✓ ${esc(ps.name || "relié")} (${(ps.sections || []).length} bibliothèque${(ps.sections || []).length > 1 ? "s" : ""} vidéo)` : ps.configured ? `✗ ${esc(ps.error || "ne répond pas")}` : "non configuré"}</span>` : ""}</h3>
+    <div class="panel" id="rd-panel" data-sec="lecture"><h3>Mode de lecture par défaut (Komga)</h3><div id="rd"><div class="loading">…</div></div></div>
+    <form id="sf">${groups.map((g) => `<div class="panel" data-sec="${secOf(g)}"><div class="row" style="margin-bottom:10px"><h3 class="grow" style="margin:0">${esc(g)}${g === "Komga" ? ` · <span class="${ks.ok ? "ok" : "ko"}" style="text-transform:none;letter-spacing:0">${ks.ok ? `✓ relié (${(ks.libraries || []).length} bibliothèque${(ks.libraries || []).length > 1 ? "s" : ""})` : ks.configured ? "✗ ne répond pas" : "non configuré"}</span>` : ""}${g === "Plex" ? ` · <span class="${ps.ok ? "ok" : "ko"}" style="text-transform:none;letter-spacing:0">${ps.ok ? `✓ ${esc(ps.name || "relié")} (${(ps.sections || []).length} bibliothèque${(ps.sections || []).length > 1 ? "s" : ""} vidéo)` : ps.configured ? `✗ ${esc(ps.error || "ne répond pas")}` : "non configuré"}</span>` : ""}</h3>
         ${["Komga", "Plex", "Prix", "Métadonnées"].includes(g) ? `<button type="button" class="btn sm g-test">Tester</button>` : ""}</div>
-      <div class="form">${settings.filter((s) => s.group === g).map((s) => s.key === "PLEX_SECTIONS" ? plexSectionsHTML(s, ps) : `<div class="field ${s.help && s.help.length > 60 ? "full" : ""}"><label>${esc(s.label)}${s.set ? ' <span class="ok">✓</span>' : ""}</label>
-        <input class="input" name="${s.key}" ${s.secret ? 'type="password" autocomplete="new-password"' : ""} value="${esc(s.value)}" placeholder="${s.from_env ? "défini dans docker-compose" : ""}">
+      <div class="form">${settings.filter((s) => s.group === g).map((s) => s.key === "PLEX_SECTIONS" ? plexSectionsHTML(s, ps) : `<div class="field ${s.help && s.help.length > 60 ? "full" : ""}"><label for="set-${s.key}">${esc(s.label)}${s.set ? ' <span class="ok">✓</span>' : ""}</label>
+        <input class="input" id="set-${s.key}" name="${s.key}" ${s.secret ? 'type="password" autocomplete="new-password"' : ""} value="${esc(s.value)}" placeholder="${s.from_env ? "défini dans docker-compose" : ""}">
         ${s.help ? `<div class="help">${esc(s.help)}</div>` : ""}</div>`).join("")}</div></div>`).join("")}
-      <div class="btns" style="position:sticky;bottom:calc(var(--nav-h) + var(--safe-b) + 8px)"><button class="btn primary">Enregistrer</button></div></form>
-    <div class="panel" style="margin-top:14px"><h3>À propos</h3><p class="muted" style="margin:0;font-size:14px">CollecMaison v${esc(S.meta.version)}${S.meta.build_date ? ` · image du ${esc(S.meta.build_date)}` : ""} · <a href="https://github.com/matosman40/collecmaison" target="_blank">github.com/matosman40/collecmaison</a>${S.meta.auth ? ` · <a href="/logout">Se déconnecter</a>` : ""}</p></div>`;
+      <div class="set-save" hidden><span>Non enregistré</span><button type="button" class="btn" id="set-undo">Annuler</button><button class="btn primary">Enregistrer</button></div></form>
+    <div class="panel" data-sec="systeme"><h3>À propos</h3><p class="muted" style="margin:0;font-size:14px">CollecMaison v${esc(S.meta.version)}${S.meta.build_date ? ` · image du ${esc(S.meta.build_date)}` : ""} · <a href="https://github.com/matosman40/collecmaison" target="_blank">github.com/matosman40/collecmaison</a>${S.meta.auth ? ` · <a href="/logout">Se déconnecter</a>` : ""}</p></div></div></div>`;
+  const panels = $$("[data-sec]", v), title = $(".set-h", v), box = $("#set", v), q = $("#set-q", v), saveBar = $(".set-save", v);
+  const wide = () => innerWidth >= 960;
+  let curSec = sec;
+  // une rubrique à la fois ; sur téléphone la liste des rubriques est la première page
+  const show = (k) => {
+    if (!SECS.some((x) => x[0] === k)) k = "";
+    curSec = k; const on = k || (wide() ? SECS[0][0] : "");
+    q.value = ""; box.classList.remove("find"); box.classList.toggle("list", !k); $(".set-none", v).hidden = true;
+    panels.forEach((p) => { p.hidden = p.dataset.sec !== on; $$(".field", p).forEach((f) => (f.hidden = false)); });
+    $$(".set-nav a", v).forEach((a) => { const o = a.dataset.k === on && wide(); a.classList.toggle("on", o); o ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"); });
+    title.textContent = SECS.find((x) => x[0] === on)?.[2] || "";
+  };
+  v._setShow = show; show(sec);
+  q.oninput = () => {
+    const w = flat(q.value.trim()).split(/\s+/).filter(Boolean); if (!w.length) return show(curSec);
+    box.classList.add("find"); let n = 0; title.textContent = "Résultats";
+    panels.forEach((p) => {
+      const F = $$(".field", p), h = flat(p.querySelector("h3")?.textContent + " " + SECS.find((x) => x[0] === p.dataset.sec).slice(2, 4).join(" ")), all = w.every((x) => h.includes(x)); let any = all || (!F.length && w.every((x) => flat(p.textContent).includes(x)));
+      F.forEach((f) => { const ok = all || w.every((x) => `${h} ${flat(f.textContent)}`.includes(x)); f.hidden = !ok; any = any || ok; });
+      p.hidden = !any; n += any;
+    });
+    $(".set-none", v).hidden = n > 0;
+  };
+  const init = Object.fromEntries($$("#sf input[name]").map((i) => [i.name, i.value]));
+  const dirty = () => (saveBar.hidden = $$("#sf input[name]").every((i) => i.value === init[i.name]));
+  $("#sf").addEventListener("input", dirty); $("#sf").addEventListener("change", () => setTimeout(dirty));
+  $("#set-undo").onclick = () => { $$("#sf input[name]").forEach((i) => (i.value = init[i.name])); dirty(); };
   const runDiag = async (btn) => {
     const b = $("#diag"); b.disabled = true; b.textContent = "Test en cours…";
     if (btn) { btn.disabled = true; btn.textContent = "…"; }
@@ -102,7 +138,7 @@ export async function viewSettings() {
         <div class="list">${d.results.map((r) => `<div class="svc ${r.optional ? "opt" : ""}"><span><i class="dot ${r.ok ? "ok" : r.optional ? "" : "ko"}"></i>${esc(r.name)}</span><span class="${r.ok ? "ok" : r.optional ? "muted" : "ko"}" style="text-align:right">${esc(r.detail)}${r.ms ? ` · ${r.ms} ms` : ""}</span></div>`).join("")}</div></div>`;
       $("#diag-out").scrollIntoView({ behavior: "smooth", block: "start" });
     } catch (err) { toast(err.message); }
-    b.disabled = false; b.textContent = "Relancer le test";
+    b.disabled = false; b.textContent = "Relancer le test"; if (btn) location.hash = "#/reglages/systeme";
     if (btn) { btn.disabled = false; btn.textContent = "Tester"; }
   };
   $("#walls").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; window.__wall(b.dataset.w); $$("#walls button").forEach((x) => x.classList.toggle("on", x === b)); };
@@ -136,8 +172,8 @@ export async function viewSettings() {
     try {
       const r = await api("/api/settings", { method: "PUT", body: { values } });
       S.meta = dressMeta(await api("/api/meta"));
-      toast(r.komga?.ok ? "Enregistré ✓ — Komga relié" : "Enregistré ✓");
-      viewSettings();
+      toast(r.komga?.ok ? "Enregistré, Komga est relié" : "Enregistré");
+      viewSettings(curSec, true);
     } catch (err) { toast(err.message); }
   };
 }
@@ -159,7 +195,7 @@ export async function viewHistory() {
   const h = { q: "", offset: 0, rows: [] };
   v.innerHTML = `<div class="page-head"><div><h1>Historique</h1><div class="sub" id="hs">&nbsp;</div></div><a class="btn sm" href="#/scan">${ic("camera")} Scanner</a></div>
     <div class="toolbar"><div class="search"><svg viewBox="0 0 24 24" style="stroke:var(--faint);fill:none;stroke-width:2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-      <input class="input" id="hq" type="search" placeholder="Titre, code-barres…"></div><button class="btn sm ghost" id="hclr">Tout effacer</button></div>
+      <input class="input" id="hq" type="search" placeholder="Titre, code-barres…"></div><button class="btn txt" id="hclr">${ic("trash")} Tout effacer</button></div>
     <div id="hl"><div class="spinner"></div></div>`;
   const day = (s) => new Date(s.replace(" ", "T") + "Z").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
   const time = (s) => new Date(s.replace(" ", "T") + "Z").toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
@@ -180,7 +216,7 @@ export async function viewHistory() {
       html += `<div class="li" data-sid="${s.id}">${s.cover_url ? `<img src="${esc(s.cover_url)}" loading="lazy" onerror="this.style.visibility='hidden'">` : `<div class="ph">${cat(s.category).icon}</div>`}
         <div class="tx"><b>${esc(s.title || `Code ${s.query}`)}</b><span>${time(s.created_at)} · ${KIND[s.kind] || ""}${s.category ? ` · ${esc(cat(s.category).label)}` : ""}${s.asked_price ? ` · demandé ${eur(s.asked_price)}` : ""}</span>
           <div class="row" style="gap:5px;margin-top:4px">${s.added_item_id ? `<span class="badge good">✓ dans la biblio</span>` : ""}${vlabel ? `<span class="badge ${vlabel[1]}">${vlabel[0]}</span>` : ""}${!s.title ? `<span class="badge">non reconnu</span>` : ""}</div></div>
-        <div style="text-align:right"><span class="val ${val ? "" : "none"}">${val ? eur(resale) : "—"}</span><br><button class="btn sm ghost" data-del="${s.id}" style="padding:4px 8px;margin-top:4px" title="Retirer">✕</button></div></div>`;
+        <div style="text-align:right"><span class="val ${val ? "" : "none"}">${val ? eur(resale) : "—"}</span><br><button class="btn sm ghost" data-del="${s.id}" title="Retirer de l'historique" aria-label="Retirer de l'historique">${ic("close")}</button></div></div>`;
     }
     $("#hl").innerHTML = h.rows.length ? `<div class="list">${html}</div>${h.offset < r.total ? `<div style="text-align:center;margin:18px"><button class="btn" id="hmore">Voir plus</button></div>` : ""}`
       : `<div class="empty"><div class="e">${ic("clock")}</div><h3>Aucun scan pour l'instant</h3>Tout ce que tu scannes ou vérifies (codes-barres, titres, cartes) s'affichera ici, avec la valeur et le prix demandé.</div>`;
@@ -214,7 +250,7 @@ async function drawReadingDefaults() {
   const box = $("#rd"); if (!box) return;
   let F, P;
   try { [F, P] = await Promise.all([api("/api/komga/folders"), api("/api/reading-prefs")]); } catch (e) { box.innerHTML = `<p class="muted">Komga n'est pas relié.</p>`; return; }
-  if (!F.libraries.length) { box.innerHTML = `<p class="muted" style="margin:0">Relie Komga (plus bas) pour régler le mode de lecture de chaque bibliothèque et dossier.</p>`; return; }
+  if (!F.libraries.length) { box.innerHTML = `<p class="muted" style="margin:0">Relie Komga (ci-dessous) pour régler le mode de lecture de chaque bibliothèque et dossier.</p>`; return; }
   const sel = (v) => RMODES.map(([k, l]) => `<option value="${k}" ${(v || "") === k ? "selected" : ""}>${l}</option>`).join("");
   const row = (scope, key, label, sub, pr = {}) => `<div class="svc" style="align-items:center;flex-wrap:wrap" data-scope="${scope}" data-key="${esc(key)}">
       <span style="flex:1;min-width:160px"><b>${esc(label)}</b>${sub ? `<br><span class="muted" style="font-size:12px">${esc(sub)}</span>` : ""}</span>

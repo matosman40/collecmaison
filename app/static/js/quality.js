@@ -130,5 +130,5 @@ function row(i, flags, rev) {
       <div class="q-fl">${flags.slice(0, 4).map((f) => `<span class="${LV[f.level][1]}" title="${esc(f.text)}">${LV[f.level][0]} ${esc(CODE_LABEL[f.code] || f.text.slice(0, 40))}</span>`).join("")}
         ${rev ? `${rev.changes ? `<span class="c">${rev.changes} à changer</span>` : ""}${rev.fills ? `<span class="f">${rev.fills} à compléter</span>` : ""}` : ""}</div></div>
     <div class="q-btns"><button class="btn sm primary q-an" data-id="${i.id}">${ic("refresh")} ${rev ? "Détails" : "Analyser"}</button>
-      ${rev && Object.keys(rev.default || {}).length ? `<button class="btn sm q-quick" data-id="${i.id}" data-d='${esc(JSON.stringify(rev.default))}' title="Appliquer les propositions cochées par défaut et verrouiller">✓ Valider</button>` : lock}</div></div>`;
+      ${rev && Object.keys(rev.default || {}).length ? `<button class="btn sm q-quick" data-id="${i.id}" data-d='${esc(JSON.stringify(rev.default))}' title="Appliquer les propositions cochées par défaut et verrouiller">${ic("check")} Valider</button>` : lock}</div></div>`;
 }

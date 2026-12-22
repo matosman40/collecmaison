@@ -1,11 +1,28 @@
-// Service worker : rend l'appli installable et garde l'interface en cache (jamais les données).
-const CACHE = "collecmaison-v37";
-const SHELL = ["/", "/static/css/app.css?v=32", "/static/js/main.js?v=32", "/static/js/core.js", "/static/js/library.js", "/static/js/item.js", "/static/js/scan.js",
-  "/static/js/reading.js", "/static/js/pages.js", "/static/js/barcode.js", "/static/js/reader.js", "/static/js/panels.js", "/static/js/textfit.js", "/static/js/cuts.js", "/static/js/bubbles.js", "/static/js/stage.js", "/static/js/home.js", "/static/js/palette.js", "/static/css/shell.css", "/static/css/reader.css", "/static/js/spines.js", "/static/js/video.js", "/static/js/shelf.js", "/static/vendor/zxing.min.js", "/static/icon-192.png", "/static/fonts/inter.woff2", "/static/fonts/fraunces.woff2"];
-self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).catch(() => {})); self.skipWaiting(); });
-self.addEventListener("activate", (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k))))); self.clients.claim(); });
+// Service worker : appli installable, interface disponible sans réseau, tomes téléchargés lus depuis l'appareil.
+const CACHE = "collecmaison-v38", OFF = "cm-offline";
+const SHELL = ["/", "/static/css/app.css?v=33", "/static/css/shell.css?v=33", "/static/css/reader.css?v=33", "/static/js/main.js?v=33", ...["core", "library", "item", "scan", "reading", "pages", "barcode", "reader", "panels", "textfit", "cuts", "bubbles", "stage", "home", "palette", "spines", "video", "shelf", "quality", "offline", "paneledit", "bilan"].map((f) => `/static/js/${f}.js`),
+  "/static/vendor/zxing.min.js", "/static/icon-192.png", "/static/fonts/inter.woff2", "/static/fonts/fraunces.woff2"];
+const good = (r) => r.ok && !r.redirected;                 // jamais la page de connexion à la place de l'interface
+self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => Promise.all(SHELL.map((u) => fetch(u, { cache: "no-cache" }).then((r) => good(r) && c.put(u, r)).catch(() => {}))))); self.skipWaiting(); });
+self.addEventListener("activate", (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE && k !== OFF).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
+const IMG = /^\/api\/komga\/(books\/[\w-]+\/pages\/\d+|thumb\/books\/[\w-]+)$/, DATA = /^\/api\/(komga\/books\/[\w-]+|meta|reading-marks)$/, ALWAYS = /^\/api\/(meta|reading-marks)$/;
+const late = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error("lent")), ms))]);
+// réseau d'abord ; copie gardée si le réseau manque, traîne ou si le serveur est en panne
+async function netFirst(req, box, opt, ms, save) {
+  const c = await caches.open(box), hit = await c.match(req, opt);
+  const net = fetch(req).then((r) => { if (good(r) && (save || hit)) c.put(req, r.clone()).catch(() => {}); return r; });
+  if (!hit) return net;
+  net.catch(() => {});
+  try { const r = await late(net, ms); return r.status >= 500 ? hit : r; } catch (e) { return hit; }
+}
 self.addEventListener("fetch", (e) => {
-  const u = new URL(e.request.url);
-  if (e.request.method !== "GET" || u.origin !== location.origin || u.pathname.startsWith("/api/") || u.pathname.startsWith("/media/")) return;
-  e.respondWith(fetch(e.request).then((r) => { const cp = r.clone(); caches.open(CACHE).then((c) => c.put(e.request, cp)); return r; }).catch(() => caches.match(e.request)));
+  const q = e.request, u = new URL(q.url), p = u.pathname;
+  if (q.method !== "GET" || u.origin !== location.origin || p.startsWith("/media/") || p === "/login" || p === "/logout") return;
+  if (p.startsWith("/api/")) {
+    if (q.headers.get("X-Direct")) return;
+    if (IMG.test(p)) return e.respondWith(caches.open(OFF).then((c) => c.match(q, { ignoreVary: true })).then((h) => h || fetch(q)));
+    if (DATA.test(p)) return e.respondWith(netFirst(q, OFF, { ignoreVary: true }, 5000, ALWAYS.test(p)));
+    return;
+  }
+  e.respondWith(netFirst(q, CACHE, { ignoreVary: true, ignoreSearch: true }, 4000, true));
 });

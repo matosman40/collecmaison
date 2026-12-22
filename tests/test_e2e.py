@@ -155,6 +155,8 @@ def handler(req: httpx.Request):
             return httpx.Response(200, json=kbook(1))
         if p == "/api/v1/books/B2/read-progress" and req.method in ("PATCH", "DELETE"):
             return httpx.Response(204)
+        if p == "/api/v1/books/ondeck":
+            return httpx.Response(200, json={"content": [{"id": "B9", "seriesId": "S1", "seriesTitle": "One Piece", "name": "T9", "number": 9, "metadata": {"number": "9"}, "media": {"pagesCount": 10}}]})
         if p == "/api/v1/series/S1/read-progress" and req.method in ("POST", "DELETE"):
             return httpx.Response(204)
         if p.endswith("/thumbnail"):
@@ -252,6 +254,18 @@ ok(c.post("/api/komga/books/B2/progress", json={"page": 12}).json()["ok"], "prog
 ok(any(m == "PATCH" and "read-progress" in u for m, u in CALLS), "PATCH read-progress envoyé")
 ok(c.delete("/api/komga/books/B2/progress").json()["ok"] and ("DELETE", "http://komga.test/api/v1/books/B2/read-progress") in CALLS, "tome remis à non lu")
 ok(c.put("/api/komga/series/S1/progress", json={"completed": True}).json()["ok"] and ("POST", "http://komga.test/api/v1/series/S1/read-progress") in CALLS, "série marquée lue")
+r = c.put("/api/panel-fixes/B2/3", json={"rects": [[0.1, 0.1, 0.5, 0.2], [0, 0.4, 1.4, 0.3, [[0, 0.4], [1, 0.4], [1, 0.7]]]]}).json()["rects"]
+ok(r[1][2] == 1.0 and c.get("/api/komga/books/B2").json()["panel_fixes"]["3"] == r, "cases corrigées enregistrées avec le tome")
+ok(c.put("/api/panel-fixes/B2/3", json={"rects": [["a", 1, 2, 3]]}).status_code == 400, "cases illisibles refusées")
+c.put("/api/panel-fixes/B2/3", json={"rects": None}); ok(c.get("/api/komga/books/B2").json()["panel_fixes"] == {}, "retour à la détection")
+for pg in (5, 7):
+    c.post("/api/reading-log", json={"day": __import__("datetime").date.today().isoformat(), "book_id": "B2", "series_id": "S1", "series": "One Piece", "number": "2", "pages": pg, "seconds": 60, "finished": pg == 7})
+st = c.get("/api/reading-stats").json()
+ok(st["days"][-1]["pages"] == 12 and st["days"][-1]["finished"] == 1 and st["top"][0]["series"] == "One Piece", "journal de lecture cumulé")
+ok(st["next"][0]["id"] == "B9", "à lire ensuite")
+ok(c.post("/api/reading-log", json={"day": "hier", "book_id": "B2"}).status_code == 400, "journal : date invalide refusée")
+_l = [i["id"] for i in c.get("/api/items").json()["items"] if i["category"] == "manga"] if isinstance(c.get("/api/items").json(), dict) else []
+ok(all(c.get(f"/api/items/{i}/links").status_code == 200 for i in _l), f"liens des fiches ({len(_l)})")
 ok(c.get("/api/komga/books/B2/pages/3/thumb").status_code == 200, "vignette de page")
 c.put("/api/reading-marks/B2", json={"page": 7, "on": True, "title": "One Piece", "number": "2"}); c.put("/api/reading-marks/B2", json={"page": 3, "on": True})
 ok(c.get("/api/reading-marks").json()["B2"] == {"title": "One Piece", "number": "2", "pages": [3, 7]}, "marque-pages enregistrés")

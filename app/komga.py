@@ -191,6 +191,12 @@ async def in_progress(size=20):
     return [fmt_book(b) for b in d.get("content", [])]
 
 
+async def on_deck(size=12):
+    """Premier tome non lu de chaque série commencée (et sans tome en cours)."""
+    d = await get("/api/v1/books/ondeck", {"size": size}, ttl=30)
+    return [fmt_book(b) for b in d.get("content", [])]
+
+
 async def series_detail(series_id):
     s = await get(f"/api/v1/series/{series_id}", ttl=60)
     books = await get(f"/api/v1/series/{series_id}/books", {"size": 2000, "sort": "metadata.numberSort,asc"}, ttl=60)

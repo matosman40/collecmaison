@@ -81,6 +81,8 @@ const P = {
   left: '<path d="M15 5l-7 7 7 7"/>', right: '<path d="M9 5l7 7-7 7"/>', up: '<path d="M5 15l7-7 7 7"/>', down: '<path d="M5 9l7 7 7-7"/>', scroll: '<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M12 7v10M9 14l3 3 3-3"/>',
   home: '<path d="M4 11l8-7 8 7"/><path d="M6 9.5V20h12V9.5"/><path d="M10 20v-6h4v6"/>',
   prevt: '<path d="M18 5l-9 7 9 7z"/><path d="M6 5v14"/>', nextt: '<path d="M6 5l9 7-9 7z"/><path d="M18 5v14"/>',
+  hand: '<path d="M8 13V5.500a1.500 1.500 0 0 1 3 0V11m0-1V4a1.500 1.500 0 0 1 3 0v7m0-5a1.500 1.500 0 0 1 3 0v8c0 4-2 7-6 7-3 0-4.500-1.500-6-4l-2-3.500a1.500 1.500 0 0 1 2.500-1.500L8 14"/>', drawbox: '<path d="M4 8V5a1 1 0 0 1 1-1h3M12 4h3M19 4h1v4M20 12v3M4 12v3M4 19v1h4M12 20h2"/><path d="M19 15v7M15.500 18.500h7"/>',
+  cut: '<circle cx="6" cy="6" r="2.800"/><circle cx="6" cy="18" r="2.800"/><path d="M8.300 7.600L20 17M8.300 16.400L20 7"/>', merge: '<path d="M4 5h16v14H4z"/><path d="M8 12h2.500M16 12h-2.500M9 9.500L11.500 12 9 14.500M15 9.500L12.500 12l2.500 2.500"/>', order: '<path d="M10 6h10M10 12h10M10 18h10"/><path d="M4 4.500L5.500 4v4.500M4 11h2.500L4 14h2.500M4 16.500h2.500L5.200 18l1.300 1.500H4"/>',
   undo: '<path d="M8 5L4 9l4 4"/><path d="M4 9h10a5.500 5.500 0 0 1 0 11h-3"/>', mark: '<path d="M7 4h10v16l-5-4-5 4z"/>', keys: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.1M11 10h.1M15 10h.1M8 14h8"/>', start: '<path d="M4 5v5h5"/><path d="M4.600 10a8 8 0 1 1-.6 4"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h10"/>',
   more: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
@@ -387,6 +389,7 @@ export async function setRead(b, what, done) {
 export const readMenu = (btn, b, done) => popover(btn, [
   { icon: "play", label: b.completed ? "Relire" : b.page ? `Reprendre page ${b.page}` : "Lire", href: `#/lire/${b.id}` },
   { icon: "start", label: "Reprendre au début", href: `#/lire/${b.id}/1` },
+  S.off && (S.off.has(b.id) ? { icon: "trash", label: "Supprimer de cet appareil", on: () => S.off.remove(b.id).then(() => toast("Supprimé de cet appareil")) } : { icon: "download", label: "Télécharger sur cet appareil", on: () => S.off.download([b.id]) }),
   !b.completed && { icon: "check", label: "Marquer comme lu", on: () => setRead(b, "lu", done) },
   (b.page || b.completed) && { icon: "close", label: b.completed ? "Marquer comme non lu" : "Retirer des lectures en cours", on: () => setRead(b, "non", done) },
   b.series_id && { icon: "series", label: "Voir la série", href: `#/kserie/${b.series_id}` }]);

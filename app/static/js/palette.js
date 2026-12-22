@@ -2,7 +2,7 @@
 import { $, $$, api, esc, eur, ic, cat, coverSrc, debounce, imgOr } from "./core.js";
 
 const norm = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-const PAGES = [["Accueil", "#/", "home"], ["Collection", "#/biblio", "library"], ["Lire", "#/lecture", "read"], ["Vidéos", "#/video", "film"], ["Scanner", "#/scan", "scan"], ["Envies", "#/envies", "star"], ["Valeur de la collection", "#/stats", "chart"], ["Historique des scans", "#/historique", "clock"], ["Contrôle des fiches", "#/qualite", "check"], ["Réglages", "#/reglages", "gear"]];
+const PAGES = [["Accueil", "#/", "home"], ["Collection", "#/biblio", "library"], ["Lire", "#/lecture", "read"], ["Vidéos", "#/video", "film"], ["Scanner", "#/scan", "scan"], ["Envies", "#/envies", "star"], ["Valeur de la collection", "#/stats", "euro"], ["Mes lectures", "#/bilan", "chart"], ["Sur cet appareil", "#/telecharges", "download"], ["Historique des scans", "#/historique", "clock"], ["Contrôle des fiches", "#/qualite", "check"], ["Réglages", "#/reglages", "gear"]];
 let vids = null, openEl = null;
 
 export const paletteOpen = () => !!openEl;

@@ -1,4 +1,5 @@
 // Lecture hors connexion : tomes gardés sur l'appareil, progression et statistiques envoyées au retour du réseau
+import { collapse } from "./motion.js";
 import { $, $$, api, esc, ic, S, toast, sheet, view, openPhoneSheet, closeSheet } from "./core.js";
 
 const BOX = "cm-offline", IDX = "/offline/index";
@@ -111,7 +112,7 @@ export async function viewSaved(off = false) {
       : `<div class="empty"><div class="e">${ic("download")}</div><h3>Aucun tome téléchargé</h3>Ouvre un tome, puis choisis « Télécharger sur cet appareil » dans le menu ⋯.${off ? "" : `<br><br><a class="btn primary" href="#/lecture">Choisir un tome</a>`}</div>`}`;
     const re = $("#of-re", v); if (re) re.onclick = () => location.reload();
     const au = $("#sv-auto", v); if (au) au.onclick = () => { put("cm.offauto", !J("cm.offauto", false)); $(".switch", au).classList.toggle("on"); };
-    $$(".sv", v).forEach((el) => { const id = el.dataset.id; $("[data-del]", el).onclick = async () => { if (waiting(id)) { if (cur?.id === id) cur.stop = true; queue = queue.filter((x) => x !== id); } else await remove(id); draw(); }; const g = $("[data-go]", el); if (g) g.onclick = async () => { await download([id]); draw(); }; });
+    $$(".sv", v).forEach((el) => { const id = el.dataset.id; $("[data-del]", el).onclick = async () => { if (waiting(id)) { if (cur?.id === id) cur.stop = true; queue = queue.filter((x) => x !== id); } else { await collapse(el); await remove(id); } draw(); }; const g = $("[data-go]", el); if (g) g.onclick = async () => { await download([id]); draw(); }; });
   };
   draw();
   const re = () => (v.isConnected && $(".page-head h1", v)?.textContent === "Sur cet appareil" ? draw() : removeEventListener("cm:saved", re)); addEventListener("cm:saved", re);

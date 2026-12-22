@@ -44,7 +44,7 @@ function hero(K, recent, sh) {
         <div class="hh-act"><a class="btn primary lg" href="#/lire/${b.id}">${ic("play")} Reprendre</a><a class="btn lg" href="#/kserie/${b.series_id}">La série</a><button class="btn lg sq" id="hh-m" aria-label="Gérer cette lecture" title="Gérer cette lecture">${ic("more")}</button></div></div>
       ${cur.length > 1 ? `<div class="hh-more" role="tablist" aria-label="Lectures en cours">${cur.map((x, i) => `<button role="tab" aria-selected="${i === k}" class="${i === k ? "on" : ""}" data-k="${i}" title="${esc(x.series_title)} — tome ${esc(x.number)}">${imgOr(x.thumb, x.series_title)}<i style="width:${x.progress}%"></i></button>`).join("")}</div>` : ""}`;
     $("#hh-m", el).onclick = (e) => readMenu(e.currentTarget, b, async () => { const r = await api("/api/komga/home").catch(() => null); if (r && $("#hh") === el) hero(r, recent, sh); });
-    $$(".hh-more button", el).forEach((bt) => (bt.onclick = () => { show(+bt.dataset.k); el.animate([{ opacity: 0.55 }, { opacity: 1 }], { duration: 280, easing: "ease-out" }); $(`.hh-more button[data-k="${bt.dataset.k}"]`, el).focus({ preventScroll: true }); }));
+    $$(".hh-more button", el).forEach((bt) => (bt.onclick = () => { show(+bt.dataset.k); const cv = $(".hh-cv", el); if (document.documentElement.dataset.motion === "full") cv.animate([{ transform: "perspective(900px) translateX(34px) rotateY(-32deg)", opacity: 0.2 }, { transform: "none", opacity: 1 }], { duration: 420, easing: "cubic-bezier(.2,.8,.2,1)" }); $(`.hh-more button[data-k="${bt.dataset.k}"]`, el).focus({ preventScroll: true }); }));
   };
   show(0);
 }

@@ -1,3 +1,4 @@
+import { shelve } from "./motion.js";
 import { drawShelf } from "./shelf.js";
 // Scanner : code-barres, recherche par titre, cartes à collectionner — prix, revente, ajout
 import { openPhoneSheet, $, $$, S, api, esc, eur, toast, sheet, closeSheet, ic, cat, condsFor, condLabel, coefFor, pickerHTML, bindPicker, linksHTML, quickLinks,
@@ -137,7 +138,7 @@ async function onCode(code) {
         estimated_value: m?.median ? round2(m.median * coefFor(it.category, st.cond, "")) : null, value_source: m?.source || "", value_updated_at: m ? nowStamp() : "" } });
       window.dispatchEvent(new Event("cm:changed"));
       box.innerHTML = `<div class="panel result"><div class="li" style="border:0;background:none;padding:0"><img src="${esc(it.cover_url || "")}" onerror="this.style.visibility='hidden'"><div class="tx"><b>✓ ${esc(it.title)}</b><span>Rangé · ${m?.median ? eur(m.median) : "valeur à venir"}</span></div></div></div>`;
-      toast(`Ajouté : ${it.title}`);
+      toast(`Ajouté : ${it.title}`); shelve(it.cover_url);
     } else renderResult(box, res);
     loadRecent();
   } catch (e) { box.innerHTML = `<div class="panel"><p class="muted">Erreur : ${esc(e.message)}</p></div>`; resume(); }
@@ -306,7 +307,7 @@ async function openCard(c) {
         language: d.language || "FR", finish, condition: cond, quantity: +$("#cqty", sh).value || 1, status, cover_url: d.image, year: d.year || "",
         market_value: m?.median ?? null, estimated_value: value ? round2(value) : null, value_source: m?.source || "", value_updated_at: m ? nowStamp() : "",
         purchase_price: status === "owned" && parseFloat(asked) ? parseFloat(asked.replace(",", ".")) : null, auto_estimate: false };
-      try { const sv = await api("/api/items", { method: "POST", body }); patchScan(d.scan_id, { added_item_id: sv.id, asked_price: parseFloat(asked) || null }); closeSheet(); toast(status === "wishlist" ? "Ajoutée à tes envies " : "Carte rangée ✓"); window.dispatchEvent(new Event("cm:changed")); } catch (e) { toast(e.message); }
+      try { const sv = await api("/api/items", { method: "POST", body }); patchScan(d.scan_id, { added_item_id: sv.id, asked_price: parseFloat(asked) || null }); closeSheet(); toast(status === "wishlist" ? "Ajoutée à tes envies " : "Carte rangée ✓"); if (status !== "wishlist") shelve(sv.cover_url); window.dispatchEvent(new Event("cm:changed")); } catch (e) { toast(e.message); }
     };
     $("#ca", sh).onclick = () => save("owned"); $("#cw", sh).onclick = () => save("wishlist");
   };

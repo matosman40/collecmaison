@@ -38,6 +38,12 @@ export function sheet(html, onMount) {
   document.body.append(bg, sh);
   requestAnimationFrame(() => { bg.classList.add("show"); sh.classList.add("show"); });
   bg.onclick = () => closeSheet();
+  // sur téléphone, on la referme en la tirant vers le bas
+  let y0 = null, x0 = 0, dy = 0, t0 = 0;
+  sh.addEventListener("touchstart", (e) => { y0 = e.touches.length === 1 && innerWidth < 760 && sh.scrollTop <= 0 && !e.target.closest("input, textarea, select, canvas") ? e.touches[0].clientY : null; x0 = e.touches[0].clientX; dy = 0; t0 = performance.now(); }, { passive: true });
+  sh.addEventListener("touchmove", (e) => { if (y0 === null) return; const d = e.touches[0].clientY - y0; if (!dy && (d < 6 || Math.abs(e.touches[0].clientX - x0) > d)) { if (Math.abs(d) > 6 || Math.abs(e.touches[0].clientX - x0) > 6) y0 = null; return; } dy = Math.max(0, d); e.preventDefault(); sh.style.transition = "none"; sh.style.transform = `translateY(${dy}px)`; bg.style.opacity = Math.max(0.2, 1 - dy / 500); }, { passive: false });
+  const letGo = () => { if (y0 === null) return; const v = dy / (performance.now() - t0); y0 = null; if (!dy) return; sh.style.transition = ""; bg.style.opacity = ""; if (dy > 120 || (dy > 30 && v > 0.6)) { sh.style.transform = "translateY(105%)"; closeSheet(); } else sh.style.transform = ""; dy = 0; };
+  sh.addEventListener("touchend", letGo); sh.addEventListener("touchcancel", letGo);
   onMount && onMount(sh);
   return sh;
 }
@@ -341,7 +347,7 @@ export function caseOf(platform) {
 
 // ------------------------------------------------------------ chiffres clés animés (0 -> valeur), une fois par affichage
 export function countUp(root = document) {
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if (document.documentElement.dataset.motion === "off") return;
   root.querySelectorAll(".big-value .big, .value-card .big, .sx-stat b, .kpi .v, .stat .v").forEach((el) => {
     if (el.dataset.cu) return;
     const txt = el.textContent.trim();

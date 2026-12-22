@@ -7,7 +7,7 @@ const mix = (a, b, t) => a + (b - a) * t;
 
 export function createStage({ img, cv, insets, dim, cap, onView }) {
   let V = { s: 1, x: 0, y: 0 }, cur = null, prev = null, raf = 0, free = false, veil = 0;
-  const g = cv.getContext("2d"), calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const g = cv.getContext("2d"), calm = document.documentElement.dataset.motion === "off";
   const size = () => { const d = Math.min(2, devicePixelRatio || 1), w = innerWidth, h = innerHeight; if (cv.width !== Math.round(w * d) || cv.height !== Math.round(h * d)) { cv.width = Math.round(w * d); cv.height = Math.round(h * d); cv.style.width = `${w}px`; cv.style.height = `${h}px`; } g.setTransform(d, 0, 0, d, 0, 0); };
   const room = () => { const i = insets(); return { x: i.l, y: i.t, w: Math.max(60, innerWidth - i.l - i.r), h: Math.max(60, innerHeight - i.t - i.b) }; };
   function fit(r) {

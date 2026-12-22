@@ -1,6 +1,7 @@
 // Fiche objet + formulaire (champs adaptés à chaque type d'objet)
 import { spineHTML, tintSpines } from "./spines.js";
 import { analyseSheet } from "./quality.js";
+import { shelve } from "./motion.js";
 import { $, $$, S, api, esc, eur, toast, sheet, closeSheet, ic, cat, condsFor, condLabel, condClass, complLabel, statusLabel, coverSrc, coefFor,
   pickerHTML, bindPicker, chartSVG, linksHTML, quickLinks, searchQueryFor, trioHTML, shapeFor, tilt, shrink, lightbox, round2, view, caseOf, volLabel, popover, fakeCover } from "./core.js";
 
@@ -88,6 +89,7 @@ export function openItemSheet(prefill, { title = "Ajouter à ma bibliothèque", 
       closeSheet();
       toast(d.status === "wishlist" ? "Ajouté à tes envies " : "Rangé dans ta bibliothèque ✓");
       window.dispatchEvent(new Event("cm:changed"));
+      if (onSaved && d.status !== "wishlist") shelve(coverSrc(saved));
       onSaved ? onSaved(saved) : (location.hash = `#/item/${saved.id}`);
     } catch (e) { toast("Erreur : " + e.message); }
   };

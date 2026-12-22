@@ -3,6 +3,7 @@
 import { $, $$, api, esc, toast, sheet, closeSheet, ic, view, S, popover } from "./core.js";
 import { detectPanels, hasPanels } from "./panels.js";
 import { createStage } from "./stage.js";
+import { turnPage, level } from "./motion.js";
 import { editPanels } from "./paneledit.js";
 import { has, download, remove, waiting, pending, holdProgress, dropProgress, logReading, autoClean } from "./offline.js";
 import { analysePage, hasPage, planViews, TEXT_PRIOR } from "./textfit.js";
@@ -44,7 +45,7 @@ export async function viewReader(bookId, at = "") {
   const all = load();
   const R0 = b.reading || {};
   function R0_mode(bb) { return (bb.reading || {}).mode || ""; }
-  const P = { mode: R0.mode || auto, double: !!R0.double, panels: !!R0.panels, pdir: R0.pdir || "auto", mini: true, overview: false, fit: "screen", ts: 2, dim: 1, ...(all.default || {}) };
+  const P = { mode: R0.mode || auto, double: !!R0.double, panels: !!R0.panels, pdir: R0.pdir || "auto", mini: true, overview: false, fit: "screen", ts: 2, dim: 1, turn: "turn", ...(all.default || {}) };
   if ((all.default || {}).tsv !== 2) P.ts = 2;   // les tailles de texte ont changé de sens (elles sont mesurées) : on repart de « Moyen »
   // par défaut on va directement à la 1re case ; la vue « page entière d'abord » seulement si choisie explicitement
   if (!(all.default && all.default.ovSet)) P.overview = false;
@@ -52,7 +53,7 @@ export async function viewReader(bookId, at = "") {
   let scope = R0.scope && R0.scope !== "auto" ? R0.scope : "series";
   const folder = (b.series_path || "").replace(/\\/g, "/").replace(/\/[^/]+\/?$/, "");
   const scopeKey = (sc) => (sc === "series" ? b.series_id : sc === "path" ? (R0.scope === "path" && R0.prefix ? R0.prefix : folder) : b.library_id);
-  const persistDevice = () => { all.default = { ...(all.default || {}), fit: P.fit, overview: P.overview, mini: P.mini, ts: P.ts, dim: P.dim, tsv: 2 }; saveAll(all); };
+  const persistDevice = () => { all.default = { ...(all.default || {}), fit: P.fit, overview: P.overview, mini: P.mini, ts: P.ts, dim: P.dim, turn: P.turn, tsv: 2 }; saveAll(all); };
   const persist = () => {
     persistDevice();
     api("/api/reading-prefs", { method: "PUT", body: { scope, key: scopeKey(scope), prefs: { mode: P.mode, panels: P.panels, double: P.double, pdir: P.pdir } } }).catch(() => {});
@@ -90,7 +91,7 @@ export async function viewReader(bookId, at = "") {
       <button class="ibtn lab" id="r-panels" title="Lire case par case (V)">${ic("panels")}<span>Cases</span></button><button class="ibtn" id="r-set" title="Réglages de lecture" aria-label="Réglages de lecture">${ic("tune")}</button><button class="ibtn" id="r-more" title="Autres actions" aria-label="Autres actions">${ic("more")}</button></div>
     <div class="ui bot"><div class="pgline"><span id="r-pg"></span><span id="r-mode-l"></span></div><input type="range" min="1" max="${total}" value="${page}" id="r-range" aria-label="Page">
       <div class="r-acts"><button id="a-prev" ${b.previous ? "" : "disabled"} title="Tome précédent (P)">${ic("prevt")}<span>Tome ${esc(b.previous?.number || "préc.")}</span></button><button id="a-undo" disabled title="Revenir où tu étais (Retour arrière)">${ic("undo")}<span>Revenir</span></button><button id="a-pages" title="Toutes les pages (G)">${ic("grid")}<span>Pages</span></button><button id="a-mark" title="Marque-page (B)">${ic("mark")}<span>Marquer</span></button><button id="a-next" ${b.next ? "" : "disabled"} title="Tome suivant (N)">${ic("nextt")}<span>Tome ${esc(b.next?.number || "suiv.")}</span></button></div></div>
-    <i id="sab" class="sab"></i><div class="dock"><button id="dk-l" aria-label="Gauche">${ic("left")}</button><button class="dk-m" id="dk-m"><b id="dk-t"></b><span class="segs" id="segs"></span></button><button id="dk-menu" aria-label="Menus de lecture">${ic("menu")}</button><button id="dk-r" aria-label="Droite">${ic("right")}</button></div>`;
+    <i class="ribbon" id="ribbon"></i><i id="sab" class="sab"></i><div class="dock"><button id="dk-l" aria-label="Gauche">${ic("left")}</button><button class="dk-m" id="dk-m"><b id="dk-t"></b><span class="segs" id="segs"></span></button><button id="dk-menu" aria-label="Menus de lecture">${ic("menu")}</button><button id="dk-r" aria-label="Droite">${ic("right")}</button></div>`;
   const stage = $("#stage", R), scroll = $("#scroll", R), pv = $("#pv", R), pvimg = $("#pvimg", R), pspin = $("#pspin", R);
   const rtl = () => P.mode === "rtl";
   // sens des cases : suit le mode de lecture, sauf choix explicite (une BD lue « à la japonaise » ou l'inverse)
@@ -148,7 +149,7 @@ export async function viewReader(bookId, at = "") {
   };
   const acts = () => {
     const m = $("#a-mark", R), u = $("#a-undo", R), on = marks.includes(page), last = trail[trail.length - 1];
-    m.classList.toggle("on", on); $("span", m).textContent = on ? "Marquée" : "Marquer"; m.setAttribute("aria-pressed", on);
+    $("#ribbon", R).classList.toggle("on", on); m.classList.toggle("on", on); $("span", m).textContent = on ? "Marquée" : "Marquer"; m.setAttribute("aria-pressed", on);
     u.disabled = !last; $("span", u).textContent = last ? `Page ${last}` : "Revenir";
   };
   // saut (curseur, vignettes, marque-page…) : on retient d'où on vient pour pouvoir y revenir
@@ -218,7 +219,7 @@ export async function viewReader(bookId, at = "") {
     if (ended) return;
     ended = true; save(total); if (!fin) { fin = 1; now1(); }
     const ec = document.createElement("div"); ec.className = "endcard";
-    ec.innerHTML = `<div><h2>Tome ${esc(b.number || "")} terminé</h2><p class="muted">${esc(b.series_title || "")}${b.next ? "" : ". C'était le dernier tome disponible."}</p><div class="btns">
+    ec.innerHTML = `<div><div class="ec-bk ${rtl() ? "rtl" : ""}"><img src="${esc(b.thumb)}" alt=""><b>${ic("check")} Lu</b></div><h2>Tome ${esc(b.number || "")} terminé</h2><p class="muted">${esc(b.series_title || "")}${b.next ? "" : ". C'était le dernier tome disponible."}</p><div class="btns">
       ${b.next ? `<button class="btn primary" id="ec-next">${ic("play")} Lire le tome ${esc(b.next.number || "suivant")}</button>` : ""}
       <button class="btn" id="ec-serie">${ic("series")} Voir la série</button><button class="btn" id="ec-back">${ic("undo")} Dernière page</button><button class="btn" id="ec-quit">${ic("back")} Quitter</button></div></div>`;
     R.append(ec);
@@ -236,8 +237,10 @@ export async function viewReader(bookId, at = "") {
     const pages = isDouble() ? spreadOf(n) : [n];
     if (rtl()) pages.reverse();
     stage.className = `stage ${pages.length > 1 ? "double" : ""} fit-${P.fit}`;
-    const anim = P.mode === "vertical" ? (dir > 0 ? "in-up" : "in-down") : (dir > 0) !== rtl() ? "in-left" : "in-right";
-    stage.innerHTML = pages.map((p) => `<img src="${url(p)}" alt="" class="${dir ? anim : ""}">`).join("");
+    const flat = P.turn === "none" || level() !== "full", paper = !flat && P.turn === "turn" && dir && P.fit === "screen" && P.mode !== "vertical";
+    const anim = flat ? "" : P.mode === "vertical" ? (dir > 0 ? "in-up" : "in-down") : (dir > 0) !== rtl() ? "in-left" : "in-right";
+    const put = () => (stage.innerHTML = pages.map((p) => `<img src="${url(p)}" alt="" class="${dir && !paper ? anim : ""}">`).join(""));
+    paper ? turnPage(stage, R, dir, rtl(), put) : put();
     if (P.fit !== "screen") stage.scrollTop = 0;
     label(); save(Math.max(...pages)); preload(Math.max(...pages));
   }
@@ -577,6 +580,8 @@ export async function viewReader(bookId, at = "") {
       <div class="switch-line" data-o="mini"><span class="switch ${P.mini ? "on" : ""}"></span><span>Mini-page dans un coin libre (glisse le cadre pour te déplacer)</span></div>
       <div class="switch-line" data-o="overview"><span class="switch ${P.overview ? "on" : ""}"></span><span>Montrer d'abord la page entière avant ses cases</span></div>
       <div class="switch-line" data-o="double"><span class="switch ${P.double ? "on" : ""}"></span><span>Double page (téléphone à l'horizontale ou ordinateur)</span></div>
+      <div class="h3" style="margin-top:14px">Changement de page</div>
+      <div class="seg full" id="pturn">${[["turn", "Tourner"], ["slide", "Glisser"], ["none", "Immédiat"]].map(([k, l]) => `<button data-v="${k}" class="${P.turn === k ? "on" : ""}">${l}</button>`).join("")}</div>
       <div class="h3" style="margin-top:14px">Ajustement</div>
       <div class="seg full" id="fit">${FITS.map((f) => `<button data-f="${f.id}" class="${P.fit === f.id ? "on" : ""}">${f.label}</button>`).join("")}</div>
       <div class="h3" style="margin-top:16px">Appliquer ce réglage à</div>
@@ -591,6 +596,7 @@ export async function viewReader(bookId, at = "") {
     $("#pdir", sh).onclick = (e) => { const bt = e.target.closest("button"); if (!bt) return; P.pdir = bt.dataset.d; $$("#pdir button", sh).forEach((x) => x.classList.toggle("on", x === bt)); persist(); render(); };
     $("#pdim", sh).onclick = (e) => { const bt = e.target.closest("button"); if (!bt) return; P.dim = +bt.dataset.d; $$("#pdim button", sh).forEach((x) => x.classList.toggle("on", x === bt)); persistDevice(); if (P.panels) scene.refresh(); };
     $("#tsz", sh).onclick = (e) => { const bt = e.target.closest("button"); if (!bt) return; $$("#tsz button", sh).forEach((x) => x.classList.toggle("on", x === bt)); setTs(+bt.dataset.t, true); };
+    $("#pturn", sh).onclick = (e) => { const bt = e.target.closest("button"); if (!bt) return; P.turn = bt.dataset.v; $$("#pturn button", sh).forEach((x) => x.classList.toggle("on", x === bt)); persistDevice(); };
     $("#fit", sh).onclick = (e) => { const bt = e.target.closest("button"); if (!bt) return; P.fit = bt.dataset.f; $$("#fit button", sh).forEach((x) => x.classList.toggle("on", x === bt)); persistDevice(); render(); };
   };
   const onHide = () => { if (document.hidden) { flush(); flushLog(); } else beatT = performance.now(); };

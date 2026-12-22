@@ -1,4 +1,5 @@
 // Bibliothèque : étagères, galerie, tableau — papier, mixte ou numérique (Komga)
+import { from as carry, level } from "./motion.js";
 import { $, $$, S, api, esc, eur, toast, sheet, closeSheet, ic, cat, condShort, condClass, condLabel, coverSrc, statusLabel, complLabel,
   shapeFor, imgOr, allConds, debounce, trioHTML, view, popover } from "./core.js";
 import { caseOf, volLabel } from "./core.js";
@@ -216,10 +217,11 @@ export async function pickBook(bookEl, g, opt = {}) {
     { transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`, boxShadow: "6px 6px 14px rgba(0,0,0,.5)" },
     { transform: `translate(${dx * 0.45}px, ${dy * 0.45 - 40}px) scale(${(sx + 1) / 2 * 1.05}) rotateY(-28deg) rotateZ(-2deg)`, offset: 0.45 },
     { transform: "none", boxShadow: "0 30px 70px rgba(0,0,0,.65)" },
-  ], { duration: 620, easing: "cubic-bezier(.2,.8,.2,1)", fill: "forwards" });
-  const doClose = async () => {
+  ], { duration: level() === "full" ? 620 : 1, easing: "cubic-bezier(.2,.8,.2,1)", fill: "forwards" });
+  const doClose = async (e, fast) => {
     if (!picking) return;
     const p = picking;
+    if (fast === true || level() !== "full") { p.fly.remove(); p.panel.remove(); p.bg.remove(); p.close.remove(); bookEl.classList.remove("picked"); document.body.style.overflow = ""; picking = null; return; }
     const now = slot.getBoundingClientRect(), back = $(".bc", bookEl).getBoundingClientRect();
     p.fly.getAnimations().forEach((a) => a.cancel());
     Object.assign(p.fly.style, { left: `${now.left}px`, top: `${now.top}px`, width: `${now.width}px`, height: `${now.height}px`, display: "" });
@@ -246,7 +248,7 @@ export async function pickBook(bookEl, g, opt = {}) {
   }).catch(() => {});
   // contenu
   const info = $(".pick-info", panel);
-  const go = (hash) => { doClose().then(() => (location.hash = hash)); };
+  const go = (hash) => { const r = slot.getBoundingClientRect(); if (src) carry(new URL(src, location.href).href, r); doClose(null, true); location.hash = hash; };
   try {
     if (series) {
       const d = g.digital_only ? await api(`/api/komga/series/${g.komga.id}`) : await api(`/api/biblio/group?${new URLSearchParams({ category: g.category, key: g.key })}`);

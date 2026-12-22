@@ -1,6 +1,6 @@
 // Service worker : appli installable, interface disponible sans réseau, tomes téléchargés lus depuis l'appareil.
-const CACHE = "collecmaison-v38", OFF = "cm-offline";
-const SHELL = ["/", "/static/css/app.css?v=33", "/static/css/shell.css?v=33", "/static/css/reader.css?v=33", "/static/js/main.js?v=33", ...["core", "library", "item", "scan", "reading", "pages", "barcode", "reader", "panels", "textfit", "cuts", "bubbles", "stage", "home", "palette", "spines", "video", "shelf", "quality", "offline", "paneledit", "bilan"].map((f) => `/static/js/${f}.js`),
+const CACHE = "collecmaison-v39", OFF = "cm-offline";
+const SHELL = ["/", "/static/css/app.css?v=34", "/static/css/shell.css?v=34", "/static/css/reader.css?v=34", "/static/js/main.js?v=34", ...["core", "library", "item", "scan", "reading", "pages", "barcode", "reader", "panels", "textfit", "cuts", "bubbles", "stage", "home", "palette", "spines", "video", "shelf", "quality", "offline", "paneledit", "bilan", "motion"].map((f) => `/static/js/${f}.js`),
   "/static/vendor/zxing.min.js", "/static/icon-192.png", "/static/fonts/inter.woff2", "/static/fonts/fraunces.woff2"];
 const good = (r) => r.ok && !r.redirected;                 // jamais la page de connexion à la place de l'interface
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => Promise.all(SHELL.map((u) => fetch(u, { cache: "no-cache" }).then((r) => good(r) && c.put(u, r)).catch(() => {}))))); self.skipWaiting(); });

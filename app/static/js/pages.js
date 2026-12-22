@@ -2,6 +2,7 @@ import { ic } from "./core.js";
 import { renderResult } from "./scan.js";
 import { verdictHTML, sheet as openSheet, closeSheet as shut, debounce } from "./core.js";
 // Valeur & statistiques, envies, réglages
+import { collapse, level, setLevel, spread } from "./motion.js";
 import { $, $$, S, api, esc, eur, toast, cat, condLabel, coverSrc, chartSVG, view, phoneAccessHTML, bindCopy, volLabel, dressMeta } from "./core.js";
 import { bookHTML, pickBook, READING } from "./library.js";
 
@@ -88,6 +89,8 @@ export async function viewSettings(sec = "", force = false) {
       <code style="display:block;white-space:pre-wrap;background:var(--s2);padding:10px;border-radius:10px;font-size:12.5px">cd /var/lib/casaos/apps/collecmaison && docker compose pull && docker compose up -d</code>
       <p class="muted" style="font-size:12.5px;margin:8px 0 0">« docker restart » ne suffit pas : il relance l'ancienne image.</p></div>` : ""}
     <div class="panel" data-sec="apparence"><h3>Couleur du mur</h3><div class="walls" id="walls">${window.__walls.map(([k, l]) => `<button data-w="${k}" class="${window.__wall() === k ? "on" : ""}"><i data-wall="${k}"></i>${l}</button>`).join("")}</div></div>
+    <div class="panel" data-sec="apparence"><h3>Animations</h3><div class="seg full" id="mvl">${[["full", "Complètes"], ["soft", "Douces"], ["off", "Aucune"]].map(([k, l]) => `<button type="button" data-v="${k}" class="${level() === k ? "on" : ""}">${l}</button>`).join("")}</div>
+      <p class="help" id="mvh"></p></div>
     <div class="panel" data-sec="telephone"><h3>Accès depuis le téléphone</h3><div id="pa"><div class="spinner"></div></div></div>
     <div class="panel" data-sec="systeme"><div class="row" style="margin-bottom:10px"><h3 class="grow" style="margin:0">Tester les services</h3><button class="btn sm primary" id="diag">Tout tester</button></div>
       <p class="muted" style="font-size:13px;margin:0" id="diag-out">Vérifie, depuis ton serveur, que chaque base (livres, musique, objets, cartes, recherche web) répond bien.</p></div>
@@ -141,7 +144,9 @@ export async function viewSettings(sec = "", force = false) {
     b.disabled = false; b.textContent = "Relancer le test"; if (btn) location.hash = "#/reglages/systeme";
     if (btn) { btn.disabled = false; btn.textContent = "Tester"; }
   };
-  $("#walls").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; window.__wall(b.dataset.w); $$("#walls button").forEach((x) => x.classList.toggle("on", x === b)); };
+  $("#walls").onclick = (e) => { const b = e.target.closest("button"); if (!b || b.classList.contains("on")) return; spread(e, () => { window.__wall(b.dataset.w); $$("#walls button").forEach((x) => x.classList.toggle("on", x === b)); }); };
+  const mvh = () => ($("#mvh").textContent = { full: "Les livres volent, s'ouvrent et leurs pages se tournent.", soft: "De simples fondus, sans mouvement ample.", off: "Tout s'affiche immédiatement." }[level()]); mvh();
+  $("#mvl").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; setLevel(b.dataset.v); $$("#mvl button").forEach((x) => x.classList.toggle("on", x === b)); mvh(); };
   $("#diag").onclick = () => runDiag();
   // « Tester » d'un groupe : enregistre d'abord ce qui vient d'être saisi, puis teste toutes les API
   $$(".g-test").forEach((b) => (b.onclick = async () => {
@@ -230,7 +235,7 @@ export async function viewHistory() {
   };
   $("#hl").onclick = async (e) => {
     const del = e.target.closest("[data-del]");
-    if (del) { e.stopPropagation(); await api(`/api/scans/${del.dataset.del}`, { method: "DELETE" }); return load(); }
+    if (del) { e.stopPropagation(); collapse(del.closest(".li")); await api(`/api/scans/${del.dataset.del}`, { method: "DELETE" }); return load(); }
     const li = e.target.closest(".li"); if (!li) return;
     const sh = openSheet(`<div id="hres"><div class="spinner"></div></div>`);
     try {

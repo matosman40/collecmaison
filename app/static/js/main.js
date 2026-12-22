@@ -11,6 +11,7 @@ import { viewQuality } from "./quality.js";
 import { viewHome } from "./home.js";
 import { viewSaved, saved, ready } from "./offline.js";
 import { viewBilan } from "./bilan.js";
+import * as mv from "./motion.js";
 import { openPalette, closePalette, paletteOpen } from "./palette.js";
 
 // [clé, icône, nom, adresse] ; sur téléphone la barre du bas montre les 4 premières + Scanner, le reste est dans Menu
@@ -49,13 +50,19 @@ function menu(full) {
 let at = 0, lastY = 0; const spots = new Map();
 try { history.scrollRestoration = "manual"; } catch (e) {}
 addEventListener("scroll", () => { lastY = scrollY; }, { passive: true });
+// sens du glissement : vers la droite ou la gauche entre onglets, vers l'avant quand on ouvre une fiche
+let moveDir = null, tabNow = -1;
+const dirTo = (v) => { const k = NAV.findIndex((n) => n[0] === v), d = k < 0 ? 1 : tabNow < 0 ? 0 : Math.sign(k - tabNow); return d; };
 async function route() {
-  spots.set(at, lastY);
+  spots.set(at, lastY); const at0 = at;
   const i = history.state?.i, back = i !== undefined && i <= at;   // égal : la page se rafraîchit sur place
   if (i === undefined) { if (!S.swap) at++; history.replaceState({ i: at }, ""); } else at = i;
   const here = at, y = back ? spots.get(at) || 0 : 0;
-  S.canBack = at > 1; S.swap = false; lastY = 0;
-  await routeInner();
+  S.canBack = at > 1; const same = i === at0, swap = S.swap; S.swap = false; lastY = 0;
+  const to = (location.hash || "#/").split("/")[1] || "accueil";
+  if (!same && !swap) mv.leave(to, back);
+  mv.visit(back); moveDir = same || swap || to === "lire" ? null : back ? -1 : dirTo(to);
+  try { await routeInner(); } finally { if (here === at) mv.arrive(); }
   if (y && here === at) { const t0 = performance.now(); const go = () => { if (here !== at || (scrollY && Math.abs(scrollY - y) < 2)) return; if (document.documentElement.scrollHeight - innerHeight >= y || performance.now() - t0 > 1500) scrollTo(0, y); else setTimeout(go, 60); }; go(); }
   const v = $("#view"); if (!v || location.hash.startsWith("#/lire")) return;
   setTimeout(() => countUp(v), 60);
@@ -69,7 +76,8 @@ async function routeInner() {
   $$("[data-v]", document.body).forEach((x) => { if (x.closest("#side, #tabs-bar")) { x.classList.toggle("active", x.dataset.v === tab); x.dataset.v === tab ? x.setAttribute("aria-current", "page") : x.removeAttribute("aria-current"); } });
   document.title = `${TITLES[v || "accueil"] ? `${TITLES[v || "accueil"]} · ` : ""}CollecMaison`;
   document.body.dataset.page = v || "accueil";
-  scrollTo(0, 0);
+  scrollTo(0, 0); mv.navMark(); tabNow = NAV.findIndex((n) => n[0] === tab);
+  if (moveDir !== null) mv.enter(moveDir);
   try {
     if (v === "telecharges") return await viewSaved(!navigator.onLine);
     if (!navigator.onLine && v !== "lire") return await viewSaved(true);
@@ -109,7 +117,7 @@ async function routeInner() {
     else if (e.key === "/" && !typing && !document.body.classList.contains("reading")) { e.preventDefault(); openPalette(); }
     else if (e.key === "Escape" && !document.body.classList.contains("reading")) closeSheet();
   });
-  route();
+  route(); document.fonts?.ready.then(mv.navMark);
   // nouvelle version publiée sur GitHub mais pas encore installée sur le serveur ?
   setTimeout(async () => { try { const u = await api("/api/update-check"); if (u.update) { S.update = u; document.body.classList.add("has-update"); } } catch (e) {} }, 2500);
   if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("/sw.js").catch(() => {});

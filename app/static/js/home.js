@@ -1,5 +1,5 @@
 // Accueil : reprendre sa lecture, voir ce qui est arrivé, ce qui manque, ce que ça vaut, et quoi regarder ce soir
-import { $, $$, S, api, esc, eur, ic, cat, coverSrc, chartSVG, imgOr, view, volLabel, toast, shapeFor } from "./core.js";
+import { $, $$, S, api, esc, eur, ic, cat, coverSrc, chartSVG, imgOr, view, volLabel, toast, shapeFor, readMenu } from "./core.js";
 import { bookHTML, pickBook } from "./library.js";
 
 const LS = { get(k) { try { return JSON.parse(sessionStorage.getItem(k)); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
@@ -41,8 +41,9 @@ function hero(K, recent, sh) {
       <div class="hh-tx"><p class="hh-k">${greet()}, tu en étais là</p><h1>${esc(b.series_title || b.title)}</h1>
         <p>Tome ${esc(b.number || "?")}, page ${b.page} sur ${b.pages}</p>
         <div class="hh-bar"><i style="width:${Math.max(2, b.progress)}%"></i></div>
-        <div class="hh-act"><a class="btn primary lg" href="#/lire/${b.id}">${ic("play")} Reprendre</a><a class="btn lg" href="#/kserie/${b.series_id}">La série</a></div></div>
+        <div class="hh-act"><a class="btn primary lg" href="#/lire/${b.id}">${ic("play")} Reprendre</a><a class="btn lg" href="#/kserie/${b.series_id}">La série</a><button class="btn lg sq" id="hh-m" aria-label="Gérer cette lecture" title="Gérer cette lecture">${ic("more")}</button></div></div>
       ${cur.length > 1 ? `<div class="hh-more" role="tablist" aria-label="Lectures en cours">${cur.map((x, i) => `<button role="tab" aria-selected="${i === k}" class="${i === k ? "on" : ""}" data-k="${i}" title="${esc(x.series_title)} — tome ${esc(x.number)}">${imgOr(x.thumb, x.series_title)}<i style="width:${x.progress}%"></i></button>`).join("")}</div>` : ""}`;
+    $("#hh-m", el).onclick = (e) => readMenu(e.currentTarget, b, async () => { const r = await api("/api/komga/home").catch(() => null); if (r && $("#hh") === el) hero(r, recent, sh); });
     $$(".hh-more button", el).forEach((bt) => (bt.onclick = () => { show(+bt.dataset.k); el.animate([{ opacity: 0.55 }, { opacity: 1 }], { duration: 280, easing: "ease-out" }); $(`.hh-more button[data-k="${bt.dataset.k}"]`, el).focus({ preventScroll: true }); }));
   };
   show(0);

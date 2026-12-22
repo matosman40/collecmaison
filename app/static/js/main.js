@@ -43,8 +43,18 @@ function menu(full) {
   sh.onclick = (e) => { if (e.target.closest("a")) closeSheet(); };
 }
 
+// chaque étape de l'historique porte un numéro : on sait si on avance ou si on revient, et où on en était dans la page
+let at = 0, lastY = 0; const spots = new Map();
+try { history.scrollRestoration = "manual"; } catch (e) {}
+addEventListener("scroll", () => { lastY = scrollY; }, { passive: true });
 async function route() {
+  spots.set(at, lastY);
+  const i = history.state?.i, back = i !== undefined && i <= at;   // égal : la page se rafraîchit sur place
+  if (i === undefined) { if (!S.swap) at++; history.replaceState({ i: at }, ""); } else at = i;
+  const here = at, y = back ? spots.get(at) || 0 : 0;
+  S.canBack = at > 1; S.swap = false; lastY = 0;
   await routeInner();
+  if (y && here === at) { const t0 = performance.now(); const go = () => { if (here !== at || (scrollY && Math.abs(scrollY - y) < 2)) return; if (document.documentElement.scrollHeight - innerHeight >= y || performance.now() - t0 > 1500) scrollTo(0, y); else setTimeout(go, 60); }; go(); }
   const v = $("#view"); if (!v || location.hash.startsWith("#/lire")) return;
   setTimeout(() => countUp(v), 60);
 }
@@ -64,7 +74,7 @@ async function routeInner() {
     if (v === "lecture") return await viewLecture();
     if (v === "video") return await viewVideo(a ? decodeURIComponent(a) : "");
     if (v === "qualite") return await viewQuality();
-    if (v === "lire" && a) return await viewReader(a);
+    if (v === "lire" && a) return await viewReader(a, b);
     if (v === "envies") return await viewWishlist();
     if (v === "stats") return await viewStats();
     if (v === "reglages") return await viewSettings();

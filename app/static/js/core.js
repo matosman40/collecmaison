@@ -21,10 +21,13 @@ export async function api(path, opts = {}) {
 }
 
 let tt;
-export function toast(msg) {
+// act = { label, on } : petit bouton dans le message (« Annuler »)
+export function toast(msg, act) {
   const t = document.getElementById("toast");
-  t.textContent = msg; t.classList.add("show");
-  clearTimeout(tt); tt = setTimeout(() => t.classList.remove("show"), 2700);
+  t.textContent = msg; t.classList.toggle("act", !!act);
+  if (act) { const b = document.createElement("button"); b.textContent = act.label; b.onclick = (e) => { e.stopPropagation(); t.classList.remove("show"); act.on(); }; t.append(b); }
+  t.classList.add("show");
+  clearTimeout(tt); tt = setTimeout(() => t.classList.remove("show"), act ? 6000 : 2700);
 }
 
 export function sheet(html, onMount) {
@@ -77,6 +80,8 @@ const P = {
   tune: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
   left: '<path d="M15 5l-7 7 7 7"/>', right: '<path d="M9 5l7 7-7 7"/>', up: '<path d="M5 15l7-7 7 7"/>', down: '<path d="M5 9l7 7 7-7"/>', scroll: '<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M12 7v10M9 14l3 3 3-3"/>',
   home: '<path d="M4 11l8-7 8 7"/><path d="M6 9.5V20h12V9.5"/><path d="M10 20v-6h4v6"/>',
+  prevt: '<path d="M18 5l-9 7 9 7z"/><path d="M6 5v14"/>', nextt: '<path d="M6 5l9 7-9 7z"/><path d="M18 5v14"/>',
+  undo: '<path d="M8 5L4 9l4 4"/><path d="M4 9h10a5.500 5.500 0 0 1 0 11h-3"/>', mark: '<path d="M7 4h10v16l-5-4-5 4z"/>', keys: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.1M11 10h.1M15 10h.1M8 14h8"/>', start: '<path d="M4 5v5h5"/><path d="M4.600 10a8 8 0 1 1-.6 4"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h10"/>',
   more: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
   series: '<rect x="8" y="4" width="12" height="16" rx="1.5"/><path d="M5 6v13M2.5 8v9"/>',
@@ -368,3 +373,20 @@ export function popover(btn, items) {
 }
 // cartes et livres activables au clavier
 if (typeof document !== "undefined") document.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target.matches?.(".book, .vcard, .spine")) { e.preventDefault(); e.target.click(); } });
+
+// ------------------------------------------------------------ lectures Komga : lu, non lu, reprendre au début (avec « Annuler »)
+const readSet = (id, body) => (body ? api(`/api/komga/books/${id}/progress`, { method: "POST", body }) : api(`/api/komga/books/${id}/progress`, { method: "DELETE" }));
+export async function setRead(b, what, done) {
+  const before = b.completed ? { page: b.pages || 1, completed: true } : b.page ? { page: b.page, completed: false } : null, name = `${b.series_title ? `${b.series_title}, ` : ""}tome ${b.number || "?"}`;
+  try {
+    await readSet(b.id, what === "lu" ? { page: b.pages || 1, completed: true } : null);
+    done && done();
+    toast(what === "lu" ? `${name} : marqué comme lu` : `${name} : retiré des lectures`, { label: "Annuler", on: async () => { try { await readSet(b.id, before); done && done(); } catch (e) { toast(e.message); } } });
+  } catch (e) { toast(e.message); }
+}
+export const readMenu = (btn, b, done) => popover(btn, [
+  { icon: "play", label: b.completed ? "Relire" : b.page ? `Reprendre page ${b.page}` : "Lire", href: `#/lire/${b.id}` },
+  { icon: "start", label: "Reprendre au début", href: `#/lire/${b.id}/1` },
+  !b.completed && { icon: "check", label: "Marquer comme lu", on: () => setRead(b, "lu", done) },
+  (b.page || b.completed) && { icon: "close", label: b.completed ? "Marquer comme non lu" : "Retirer des lectures en cours", on: () => setRead(b, "non", done) },
+  b.series_id && { icon: "series", label: "Voir la série", href: `#/kserie/${b.series_id}` }]);

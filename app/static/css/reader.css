@@ -51,3 +51,20 @@
 .mode-li .ph svg { width: 22px; height: 22px; stroke: currentColor; fill: none; stroke-width: 1.9; }
 .sheet .btn svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.8; }
 .reader .sab { position: absolute; visibility: hidden; height: env(safe-area-inset-bottom, 0px); width: env(safe-area-inset-top, 0px); }
+
+/* actions de lecture */
+.reader .ui.bot { background: linear-gradient(0deg, rgba(5,9,7,.96) 55%, transparent); padding-top: 40px; padding-bottom: calc(var(--sab) + 18px); }
+.r-acts { display: flex; justify-content: center; gap: 8px; margin-top: 10px; }
+.r-acts button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 118px; height: 42px; padding: 0 12px; border-radius: 10px; border: 0; background: rgba(255,255,255,.1); color: #fff; font: 560 14px var(--sans); cursor: pointer; white-space: nowrap; }
+.r-acts button:hover { background: rgba(255,255,255,.18); } .r-acts button:disabled { opacity: .32; pointer-events: none; } .r-acts .on { color: var(--gold2); } .r-acts .on svg { fill: currentColor; }
+.reader .dock > #dk-menu { display: none; } .reader.docked .dock > #dk-menu { display: grid; place-items: center; width: 40px; height: 44px; order: -1; color: rgba(255,255,255,.8); cursor: pointer; } .reader.docked #dk-l, .reader.docked #dk-r { width: 66px; }
+.reader .endcard .btns { justify-content: center; margin-top: 20px; max-width: 460px; } .reader .endcard svg { width: 18px; height: 18px; }
+@media (max-width: 759px) { .r-acts { gap: 4px; } .r-acts button { flex: 1; min-width: 0; height: 54px; padding: 0 2px; flex-direction: column; gap: 4px; font-size: 12px; background: none; } }
+@media (max-height: 519px) { .r-acts { margin-top: 4px; } .r-acts button { height: 36px; min-width: 0; } }
+body.reading .pop { z-index: 97; }
+.sheet.wide { max-width: 1060px; } .pg-marks { margin: 0 0 16px; padding: 0; flex-wrap: wrap; }
+.pg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 16px 12px; align-items: end; } .pg-grid button { border: 0; background: none; padding: 0; cursor: pointer; color: var(--muted); display: grid; gap: 6px; justify-items: center; } .pg-grid.rtl { direction: rtl; }
+.pg-grid span { position: relative; display: block; width: 100%; background: var(--s2); border-radius: 5px; overflow: hidden; } .pg-grid img { width: 100%; height: 100%; object-fit: cover; } .pg-grid b { font-weight: 560; font-size: 13.5px; } .pg-grid span > svg { position: absolute; top: -2px; right: 6px; width: 24px; height: 24px; fill: var(--gold); stroke: var(--gold); }
+.pg-grid button:hover span { outline: 2px solid var(--line2); outline-offset: 2px; } .pg-grid .on span { outline: 3px solid var(--gold); outline-offset: 2px; } .pg-grid .on { color: var(--text); }
+.r-acts.rev { flex-direction: row-reverse; }
+.reader .endcard .btns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; width: min(420px, 86vw); margin-inline: auto; } .reader .endcard .btn { white-space: nowrap; justify-content: center; } .reader .endcard .btn.primary { grid-column: 1 / -1; } .reader .endcard .btns:not(:has(.primary)) #ec-serie { grid-column: 1 / -1; }

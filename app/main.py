@@ -26,7 +26,7 @@ from . import bookcheck
 from .config import get as cfg
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
-VERSION = "3.0.0"
+VERSION = "3.1.0"
 BUILD = os.environ.get("BUILD_SHA", "")[:7]
 BUILD_DATE = os.environ.get("BUILD_DATE", "")  # ex : 2026-12-15T13:20 (heure de Paris), posé par GitHub Actions
 
@@ -1455,7 +1455,77 @@ async def komga_progress(book_id: str, request: Request):
     async with komga.client() as c:
         r = await c.patch(f"/api/v1/books/{book_id}/read-progress", json={"page": int(body.get("page", 1)), "completed": bool(body.get("completed", False))})
     komga._json_cache.clear()
-    return {"ok": r.status_code < 300}
+    if r.status_code >= 300:
+        raise HTTPException(502, "Komga a refusé d'enregistrer la progression")
+    return {"ok": True}
+
+
+@app.delete("/api/komga/books/{book_id}/progress")
+async def komga_progress_clear(book_id: str):
+    """Tome remis à « non lu » : il disparaît des lectures en cours."""
+    return await _read_progress("DELETE", "books", book_id)
+
+
+@app.put("/api/komga/series/{series_id}/progress")
+async def komga_series_progress(series_id: str, request: Request):
+    """Toute la série : {completed: true} = lue, false = non lue."""
+    done = bool((await request.json()).get("completed"))
+    r = await _read_progress("POST" if done else "DELETE", "series", series_id)
+    komga.reset()
+    return r
+
+
+async def _read_progress(method: str, kind: str, kid: str):
+    if not re.fullmatch(r"[\w-]+", kid):
+        raise HTTPException(400)
+    async with komga.client() as c:
+        r = await c.request(method, f"/api/v1/{kind}/{kid}/read-progress")
+    komga._json_cache.clear()
+    if r.status_code >= 300:
+        raise HTTPException(502, "Komga a refusé la modification")
+    return {"ok": True}
+
+
+@app.get("/api/komga/books/{book_id}/pages/{n}/thumb")
+async def komga_page_thumb(book_id: str, n: int):
+    if not re.fullmatch(r"[\w-]+", book_id):
+        raise HTTPException(400)
+    async with komga.client() as c:
+        r = await c.get(f"/api/v1/books/{book_id}/pages/{n}/thumbnail", headers={"Accept": "image/*"})
+    if r.status_code != 200:
+        raise HTTPException(404)
+    return Response(r.content, media_type=r.headers.get("content-type", "image/jpeg"), headers={"Cache-Control": "private, max-age=604800"})
+
+
+# ---------------------------------------------------------------- marque-pages (communs à tous les appareils)
+def _marks():
+    try:
+        return json.loads(db.get_setting("reading_marks") or "{}")
+    except Exception:
+        return {}
+
+
+@app.get("/api/reading-marks")
+async def reading_marks():
+    return _marks()
+
+
+@app.put("/api/reading-marks/{book_id}")
+async def put_reading_mark(book_id: str, request: Request):
+    """body : {page, on, title, number}"""
+    body = await request.json()
+    M, page = _marks(), int(body.get("page") or 0)
+    if not re.fullmatch(r"[\w-]+", book_id) or page < 1:
+        raise HTTPException(400)
+    m = M.get(book_id) or {}
+    pages = set(m.get("pages") or [])
+    (pages.add if body.get("on") else pages.discard)(page)
+    if pages:
+        M[book_id] = {"title": str(body.get("title") or m.get("title") or "")[:200], "number": str(body.get("number") or m.get("number") or "")[:20], "pages": sorted(pages)}
+    else:
+        M.pop(book_id, None)
+    db.set_setting("reading_marks", json.dumps(M, ensure_ascii=False))
+    return {"pages": sorted(pages)}
 
 
 @app.get("/api/tunnel")

@@ -1,6 +1,6 @@
 // Liseuse Komga : manga (droite → gauche), classique / BD (gauche → droite), webtoon (défilement continu),
 // vertical page par page, double page, et lecture guidée vignette par vignette.
-import { $, $$, api, esc, toast, sheet, closeSheet, ic, view } from "./core.js";
+import { $, $$, api, esc, toast, sheet, closeSheet, ic, view, S, popover } from "./core.js";
 import { detectPanels, hasPanels } from "./panels.js";
 import { createStage } from "./stage.js";
 import { analysePage, hasPage, planViews, TEXT_PRIOR } from "./textfit.js";
@@ -24,7 +24,8 @@ const saveAll = (o) => { try { localStorage.setItem("cm.reader2", JSON.stringify
 let cleanup = null;
 export function leaveReader() { if (cleanup) { cleanup(); cleanup = null; } }
 
-export async function viewReader(bookId) {
+// at : page demandée (« fin » = dernière page, quand on revient au tome précédent)
+export async function viewReader(bookId, at = "") {
   leaveReader();
   document.body.classList.add("reading");
   const v = view();
@@ -55,7 +56,17 @@ export async function viewReader(bookId) {
     api("/api/reading-prefs", { method: "PUT", body: { scope, key: scopeKey(scope), prefs: { mode: P.mode, panels: P.panels, double: P.double, pdir: P.pdir } } }).catch(() => {});
   };
 
-  let page = b.completed || !b.page ? 1 : Math.min(b.page, total);
+  // un tome déjà lu reste « lu » quand on le rouvre : la position de relecture est gardée sur cet appareil
+  const again = () => { try { return JSON.parse(localStorage.getItem("cm.again") || "{}"); } catch (e) { return {}; } };
+  let done = !!b.completed;
+  const asked = at === "fin" ? total : parseInt(at, 10) || 0;
+  let page = Math.max(1, Math.min(total, asked || (done ? again()[bookId] || 1 : b.page || 1)));
+  if (at) history.replaceState(history.state, "", `#/lire/${bookId}`);
+  // changer de tome remplace l'étape en cours : « Retour » ramène toujours là d'où on est parti
+  const swap = (h) => { if (location.hash === h) return; S.swap = true; location.replace(h); };
+  const openBook = (id, where = "") => swap(`#/lire/${id}${where ? `/${where}` : ""}`);
+  const quit = () => (S.canBack ? history.back() : swap(`#/kserie/${b.series_id}`));
+  let marks = [], trail = [];                   // marque-pages du tome ; positions quittées par un saut
   let panelIdx = -1;               // -1 = vue d'ensemble de la page
   let panels = [];                 // étapes de lecture (case entière ou fenêtre d'une grande case)
   let rawRects = [], detected = 0, pg = null;   // pg = mesure du texte de la page affichée
@@ -72,24 +83,36 @@ export async function viewReader(bookId) {
     <div class="ui top"><button class="ibtn" id="r-back" title="Retour" aria-label="Retour">${ic("back")}</button>
       <div class="ttl"><b>${esc(b.series_title || b.title)}</b><span>Tome ${esc(b.number || "?")}</span></div>
       <button class="ibtn big" id="r-full" title="Plein écran (F)" aria-label="Plein écran">${ic("expand")}</button><button class="ibtn big" id="r-map" title="Voir toutes les cases de la page (C)" aria-label="Toutes les cases" style="display:none">${ic("page")}</button><button class="ibtn big" id="r-ts" title="Taille du texte à l'écran" style="display:none">A</button>
-      <button class="ibtn lab" id="r-panels" title="Lire case par case (V)">${ic("panels")}<span>Cases</span></button><button class="ibtn" id="r-set" title="Réglages de lecture" aria-label="Réglages de lecture">${ic("tune")}</button></div>
-    <div class="ui bot"><div class="pgline"><span id="r-pg"></span><span id="r-mode-l"></span></div><input type="range" min="1" max="${total}" value="${page}" id="r-range" aria-label="Page"></div>
-    <i id="sab" class="sab"></i><div class="dock"><button id="dk-l" aria-label="Gauche">${ic("left")}</button><button class="dk-m" id="dk-m"><b id="dk-t"></b><span class="segs" id="segs"></span></button><button id="dk-r" aria-label="Droite">${ic("right")}</button></div>`;
+      <button class="ibtn lab" id="r-panels" title="Lire case par case (V)">${ic("panels")}<span>Cases</span></button><button class="ibtn" id="r-set" title="Réglages de lecture" aria-label="Réglages de lecture">${ic("tune")}</button><button class="ibtn" id="r-more" title="Autres actions" aria-label="Autres actions">${ic("more")}</button></div>
+    <div class="ui bot"><div class="pgline"><span id="r-pg"></span><span id="r-mode-l"></span></div><input type="range" min="1" max="${total}" value="${page}" id="r-range" aria-label="Page">
+      <div class="r-acts"><button id="a-prev" ${b.previous ? "" : "disabled"} title="Tome précédent (P)">${ic("prevt")}<span>Tome ${esc(b.previous?.number || "préc.")}</span></button><button id="a-undo" disabled title="Revenir où tu étais (Retour arrière)">${ic("undo")}<span>Revenir</span></button><button id="a-pages" title="Toutes les pages (G)">${ic("grid")}<span>Pages</span></button><button id="a-mark" title="Marque-page (B)">${ic("mark")}<span>Marquer</span></button><button id="a-next" ${b.next ? "" : "disabled"} title="Tome suivant (N)">${ic("nextt")}<span>Tome ${esc(b.next?.number || "suiv.")}</span></button></div></div>
+    <i id="sab" class="sab"></i><div class="dock"><button id="dk-l" aria-label="Gauche">${ic("left")}</button><button class="dk-m" id="dk-m"><b id="dk-t"></b><span class="segs" id="segs"></span></button><button id="dk-menu" aria-label="Menus de lecture">${ic("menu")}</button><button id="dk-r" aria-label="Droite">${ic("right")}</button></div>`;
   const stage = $("#stage", R), scroll = $("#scroll", R), pv = $("#pv", R), pvimg = $("#pvimg", R), pspin = $("#pspin", R);
   const rtl = () => P.mode === "rtl";
   // sens des cases : suit le mode de lecture, sauf choix explicite (une BD lue « à la japonaise » ou l'inverse)
   const prtl = () => (P.pdir === "auto" ? rtl() : P.pdir === "rtl");
   const isDouble = () => P.double && !P.panels && ["rtl", "ltr"].includes(P.mode) && innerWidth > innerHeight;
 
-  const save = (n) => { clearTimeout(saveT); saveT = setTimeout(() => api(`/api/komga/books/${bookId}/progress`, { method: "POST", body: { page: n, completed: n >= total } }).catch(() => {}), 800); };
+  let pend = null, warned = false, moved = false;
+  const flush = () => {
+    clearTimeout(saveT); if (!pend) return; const body = pend; pend = null;
+    return fetch(`/api/komga/books/${bookId}/progress`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), keepalive: true })
+      .then((r) => { if (!r.ok) throw 0; warned = false; }).catch(() => { if (!warned) { warned = true; toast("Progression non enregistrée : Komga ne répond pas"); } });
+  };
+  const save = (n) => {
+    if (done) { const a = again(); if (n >= total) delete a[bookId]; else a[bookId] = n; try { localStorage.setItem("cm.again", JSON.stringify(a)); } catch (e) {} return; }
+    if (n === 1 && !b.page && !moved) return;   // tome seulement ouvert : il n'entre pas dans les lectures en cours
+    moved = true; pend = { page: n, completed: n >= total }; clearTimeout(saveT); saveT = setTimeout(flush, 800);
+  };
   const preload = (n) => { for (let i = 1; i <= 3; i++) if (n + i <= total) new Image().src = url(n + i); };
   const layout = () => R.classList.toggle("docked", dockOn());
-  const setUi = (on) => { uiOn = on; R.classList.toggle("ui-off", !on); clearTimeout(uiT); if (on) uiT = setTimeout(() => setUi(false), 3500); };
+  const setUi = (on) => { uiOn = on; R.classList.toggle("ui-off", !on); clearTimeout(uiT); if (on) uiT = setTimeout(() => ($(".pop, .sheet") ? setUi(true) : setUi(false)), 5000); };
   const modeText = () => `${MODES.find((m) => m.id === P.mode).label}${P.panels && P.mode !== "webtoon" ? " · case par case" : ""}${isDouble() ? " · double page" : ""}`;
   // flèches : la flèche dorée est toujours « suivant », placée du côté du sens de lecture
   const arrows = () => {
     const web = P.mode === "webtoon", vert = P.mode === "vertical", nextLeft = rtl();
     R.classList.toggle("web", web);
+    $(".r-acts", R).classList.toggle("rev", nextLeft); $("#a-prev svg", R).outerHTML = ic(nextLeft ? "nextt" : "prevt"); $("#a-next svg", R).outerHTML = ic(nextLeft ? "prevt" : "nextt");
     for (const [L_, R_] of [[$("#ar-l", R), $("#ar-r", R)], [$("#dk-l", R), $("#dk-r", R)]]) {
       L_.classList.toggle("next", !vert && nextLeft); R_.classList.toggle("next", vert || !nextLeft);
       L_.innerHTML = ic(vert ? "up" : "left"); R_.innerHTML = ic(vert ? "down" : "right");
@@ -110,6 +133,45 @@ export async function viewReader(bookId) {
     el.innerHTML = !on ? `<i class="bar"><u style="width:${(page / total) * 100}%"></u></i>`
       : n <= 24 ? panels.map((p, i) => `<i class="${i < panelIdx ? "ok" : i === panelIdx ? "on" : ""} ${p.part ? "sub" : ""}"></i>`).join("") : `<i class="bar"><u style="width:${((panelIdx + 1) / n) * 100}%"></u></i>`;
   };
+  const acts = () => {
+    const m = $("#a-mark", R), u = $("#a-undo", R), on = marks.includes(page), last = trail[trail.length - 1];
+    m.classList.toggle("on", on); $("span", m).textContent = on ? "Marquée" : "Marquer"; m.setAttribute("aria-pressed", on);
+    u.disabled = !last; $("span", u).textContent = last ? `Page ${last}` : "Revenir";
+  };
+  // saut (curseur, vignettes, marque-page…) : on retient d'où on vient pour pouvoir y revenir
+  const jump = (n, keep = true) => {
+    n = Math.max(1, Math.min(total, n)); if (n === page && !ended) return;
+    if (keep) { trail.push(page); if (trail.length > 20) trail.shift(); }
+    $(".endcard", R)?.remove(); ended = false;
+    if (P.mode === "webtoon") { page = n; $(`img[data-n="${n}"]`, scroll)?.scrollIntoView(); label(); save(n); } else showPage(n, 0);
+  };
+  const undo = () => { if (trail.length) jump(trail.pop(), false); };
+  const toggleMark = async (n = page) => {
+    const on = !marks.includes(n);
+    try { marks = (await api(`/api/reading-marks/${bookId}`, { method: "PUT", body: { page: n, on, title: b.series_title || b.title, number: b.number } })).pages; acts(); toast(on ? `Marque-page posé page ${n}` : `Marque-page retiré page ${n}`); } catch (e) { toast(e.message); }
+  };
+  const restart = () => { jump(1); toast("Retour à la page 1", { label: "Annuler", on: undo }); };
+  // toutes les pages en vignettes
+  const pagesSheet = () => {
+    const sh = sheet(`<h2>Pages</h2>${marks.length ? `<div class="chips pg-marks">${marks.map((n) => `<button class="chip" data-n="${n}">${ic("mark")} Page ${n}</button>`).join("")}</div>` : ""}
+      <div class="pg-grid ${rtl() ? "rtl" : ""}">${b.pages_info.map((p) => `<button data-n="${p.n}" class="${p.n === page ? "on" : ""}" aria-label="Page ${p.n}"><span style="aspect-ratio:${p.w && p.h ? Math.max(0.5, Math.min(1.6, p.w / p.h)) : 0.67}"><img loading="lazy" src="/api/komga/books/${bookId}/pages/${p.n}/thumb" alt="" onerror="this.onerror=null;this.src='${url(p.n)}'">${marks.includes(p.n) ? ic("mark") : ""}</span><b>${p.n}</b></button>`).join("")}</div>`);
+    sh.classList.add("wide");
+    sh.onclick = (e) => { const t = e.target.closest("[data-n]"); if (t) { closeSheet(); jump(+t.dataset.n); } };
+    setTimeout(() => $(".pg-grid .on", sh)?.scrollIntoView({ block: "center" }), 60);
+  };
+  const keysSheet = () => sheet(`<h2>Raccourcis clavier</h2><dl class="kv keys">${[["← →", "Avancer ou reculer, dans le sens de lecture"], ["Espace", "Suivant"], ["Début / Fin", "Première ou dernière page"], ["G", "Toutes les pages"], ["B", "Poser ou retirer un marque-page"], ["Retour arrière", "Revenir où tu étais avant un saut"], ["P / N", "Tome précédent ou suivant"], ["V", "Case par case"], ["C", "Toutes les cases de la page"], ["+  −  0", "Zoomer, dézoomer, recadrer (case par case)"], ["F", "Plein écran"], ["Échap", "Quitter la lecture"]].map(([k, t]) => `<dt>${k}</dt><dd>${t}</dd>`).join("")}</dl>`);
+  const mark = async (lu) => {
+    clearTimeout(saveT); pend = null;
+    try {
+      if (lu) { await api(`/api/komga/books/${bookId}/progress`, { method: "POST", body: { page: total, completed: true } }); done = true; toast("Tome marqué comme lu"); }
+      else { await api(`/api/komga/books/${bookId}/progress`, { method: "DELETE" }); done = false; toast("Tome marqué comme non lu"); }
+    } catch (e) { toast(e.message); }
+  };
+  const moreMenu = (btn) => popover(btn, [
+    { icon: "start", label: "Reprendre au début", on: restart },
+    { icon: done ? "close" : "check", label: done ? "Marquer comme non lu" : "Marquer comme lu", on: () => mark(!done) },
+    { icon: "series", label: "Voir la série", on: () => swap(`#/kserie/${b.series_id}`) }, { icon: "home", label: "Accueil", on: () => swap("#/") },
+    dockOn() ? { icon: "expand", label: "Plein écran", on: () => $("#r-full", R).click() } : { icon: "keys", label: "Raccourcis clavier", on: keysSheet }]);
   const stepLabel = () => {
     const p = panels[panelIdx], roots = Math.max(...panels.map((x) => x.root)) + 1;
     return `${detected ? ` · case ${p.root + 1}/${roots}` : " · page"}${p.parts > 1 ? ` · partie ${p.part + 1}/${p.parts}` : ""}`;
@@ -120,7 +182,7 @@ export async function viewReader(bookId) {
     $("#r-range", R).value = page; $("#r-mode-l", R).textContent = modeText();
     const q = panels[panelIdx];
     $("#dk-t", R).textContent = P.panels && q ? `Page ${page} · ${detected ? `case ${q.root + 1}` : "vue"}${q.parts > 1 ? ` (${q.part + 1}/${q.parts})` : ""}` : `Page ${sp} sur ${total}`;
-    segs();
+    segs(); acts();
     $("#r-panels", R).classList.toggle("on", P.panels);
     arrows();
   };
@@ -135,20 +197,24 @@ export async function viewReader(bookId) {
   }
 
   // ---------- fin de tome
+  const closeEnd = () => { $(".endcard", R)?.remove(); ended = false; };
   const endCard = () => {
+    if (ended) return;
     ended = true; save(total);
     const ec = document.createElement("div"); ec.className = "endcard";
-    ec.innerHTML = `<div><div style="font-size:46px"></div><h2>Tome ${esc(b.number || "")} terminé</h2><p class="muted">${esc(b.series_title || "")}</p><div class="btns" style="justify-content:center;margin-top:16px">
-      ${b.next ? `<a class="btn primary" href="#/lire/${b.next.id}">Tome suivant ${b.next.number ? `(${esc(b.next.number)})` : ""} →</a>` : ""}
-      <a class="btn" href="#/kserie/${b.series_id}">Voir la série</a><button class="btn ghost" id="ec-stay">Rester</button></div></div>`;
+    ec.innerHTML = `<div><h2>Tome ${esc(b.number || "")} terminé</h2><p class="muted">${esc(b.series_title || "")}${b.next ? "" : ". C'était le dernier tome disponible."}</p><div class="btns">
+      ${b.next ? `<button class="btn primary" id="ec-next">${ic("play")} Lire le tome ${esc(b.next.number || "suivant")}</button>` : ""}
+      <button class="btn" id="ec-serie">${ic("series")} Voir la série</button><button class="btn" id="ec-back">${ic("undo")} Dernière page</button><button class="btn" id="ec-quit">${ic("back")} Quitter</button></div></div>`;
     R.append(ec);
-    $("#ec-stay", ec).onclick = () => { ec.remove(); ended = false; };
+    if (b.next) $("#ec-next", ec).onclick = () => openBook(b.next.id);
+    $("#ec-serie", ec).onclick = () => swap(`#/kserie/${b.series_id}`); $("#ec-quit", ec).onclick = quit;
+    $("#ec-back", ec).onclick = closeEnd; ($("#ec-next", ec) || $("#ec-serie", ec)).focus();
   };
 
   // ---------- affichage page par page
   function showPage(n, dir = 1, atEnd = false) {
     if (n > total) return endCard();
-    if (n < 1) { if (b.previous) location.hash = `#/lire/${b.previous.id}`; return; }
+    if (n < 1) { if (b.previous) openBook(b.previous.id, "fin"); else toast("C'est la première page"); return; }
     page = n; panels = []; panelIdx = -1; pageTok++; loading = false; pspin.classList.remove("on");
     if (P.panels) return showPanelsPage(atEnd);
     const pages = isDouble() ? spreadOf(n) : [n];
@@ -160,7 +226,8 @@ export async function viewReader(bookId) {
     label(); save(Math.max(...pages)); preload(Math.max(...pages));
   }
   const step = (d) => {
-    if (ended || loading) return;
+    if (ended) return d < 0 ? closeEnd() : b.next ? openBook(b.next.id) : undefined;
+    if (loading) return;
     if (P.panels) return stepPanel(d);
     if (isDouble()) { const sp = spreadOf(page); return showPage(d > 0 ? Math.max(...sp) + 1 : Math.min(...sp) - 1, d); }
     showPage(page + d, d);
@@ -306,11 +373,17 @@ export async function viewReader(bookId) {
     stage.classList.add("hidden"); pv.classList.add("hidden"); scroll.classList.remove("hidden");
     $$(".zone", R).forEach((z) => z.classList.add("hidden"));
     scroll.innerHTML = b.pages_info.map((p) => `<img data-n="${p.n}" loading="lazy" src="${url(p.n)}" style="aspect-ratio:${p.w && p.h ? `${p.w}/${p.h}` : "2/3"}">`).join("");
-    const io = new IntersectionObserver((ents) => ents.forEach((en) => { if (en.isIntersecting) { page = +en.target.dataset.n; label(); save(page); } }), { root: scroll, threshold: 0.3 });
-    $$("img", scroll).forEach((im) => io.observe(im));
-    const t = $(`img[data-n="${page}"]`, scroll); if (t) setTimeout(() => t.scrollIntoView(), 60);
+    const start = page, ims = $$("img", scroll); let tick = 0, ready = false;
+    // page courante = celle qui passe au milieu de l'écran (marche aussi pour des images bien plus hautes que l'écran)
+    const where = () => { tick = 0; if (!ready || !ims.length) return; const y = scroll.getBoundingClientRect().top + scroll.clientHeight / 2; let n = 1; for (const im of ims) { if (im.getBoundingClientRect().top <= y) n = +im.dataset.n; else break; } if (scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 4) n = total; if (n !== page) { page = n; label(); save(n); } };
+    setTimeout(() => { $(`img[data-n="${start}"]`, scroll)?.scrollIntoView(); requestAnimationFrame(() => { ready = true; save(page); }); }, 60);
+    let bottom = false;
     scroll.onclick = () => setUi(!uiOn);
-    scroll.onscroll = () => { if (scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 4 && page >= total) endCard(); };
+    scroll.onscroll = () => {
+      if (!tick) tick = requestAnimationFrame(where);
+      const b0 = scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 4;
+      if (ready && b0 && !bottom) { if (page !== total) { page = total; label(); } endCard(); } bottom = b0;
+    };
     label();
   }
 
@@ -342,6 +415,7 @@ export async function viewReader(bookId) {
     tapT = setTimeout(() => { tapT = 0; zoneAct("c"); }, 230);
   }));
   for (const [id, z] of [["ar-l", "l"], ["ar-r", "r"], ["dk-l", "l"], ["dk-r", "r"]]) $(`#${id}`, R).onclick = (e) => { e.stopPropagation(); zoneAct(z); };
+  $("#dk-menu", R).onclick = (e) => { e.stopPropagation(); setUi(!uiOn); };
   $("#dk-m", R).onclick = (e) => { e.stopPropagation(); setUi(!uiOn); };
   // un doigt : glisser = case suivante, ou déplacer la vue si on a zoomé ; deux doigts : zoom ; appui long : page entière
   const pts = new Map(); let sx = null, sy = null, holdT = 0, peeking = false, panned = false;
@@ -389,6 +463,7 @@ export async function viewReader(bookId) {
   R.addEventListener("mousemove", (e) => { if (!uiOn && !dockOn() && (e.clientY < 56 || e.clientY > innerHeight - 30)) setUi(true); });
   const onKey = (e) => {
     if (e.key === "Escape" && $(".sheet")) return closeSheet();
+    if (e.key === "Escape" && $(".pop")) return;
     if (e.key === "Escape" && mapOn) return showMap(false);
     if (e.key === "Escape" && !isFs()) return $("#r-back", R).click();
     if (e.target.closest && e.target.closest("input,select,textarea,.sheet")) return;
@@ -397,6 +472,10 @@ export async function viewReader(bookId) {
     if (/^c$/i.test(e.key) && P.panels) return $("#r-map", R).click();
     if (/^v$/i.test(e.key)) return $("#r-panels", R).click();
     if (e.key === "f" || e.key === "F") return $("#r-full", R).click();
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (/^g$/i.test(e.key)) return pagesSheet(); if (/^b$/i.test(e.key)) return toggleMark(); if (e.key === "Backspace") { e.preventDefault(); return undo(); }
+    if (/^n$/i.test(e.key) && b.next) return openBook(b.next.id); if (/^p$/i.test(e.key) && b.previous) return openBook(b.previous.id);
+    if (e.key === "Home" || e.key === "End") { e.preventDefault(); return jump(e.key === "Home" ? 1 : total); } if (e.key === "?") return keysSheet();
     if (P.mode === "webtoon") return;
     if (e.key === "ArrowRight") step(rtl() ? -1 : 1);
     if (e.key === "ArrowLeft") step(rtl() ? 1 : -1);
@@ -418,11 +497,15 @@ export async function viewReader(bookId) {
   };
   const onResize = () => { layout(); if (loading) return; if (P.panels && !pv.classList.contains("hidden") && pvimg.naturalWidth) { replan(); fitTo(panelIdx >= 0 ? panels[panelIdx] : whole(), false); label(); } else if (P.double) render(); };
   addEventListener("resize", onResize);
-  $("#r-range", R).oninput = (e) => {
-    const n = +e.target.value;
-    if (P.mode === "webtoon") { const t = $(`img[data-n="${n}"]`, scroll); t && t.scrollIntoView(); } else showPage(n, 0);
-  };
-  $("#r-back", R).onclick = () => (history.length > 1 ? history.back() : (location.hash = `#/kserie/${b.series_id}`));
+  const rg = $("#r-range", R);
+  rg.oninput = () => { setUi(true); $("#r-pg", R).textContent = `Aller page ${rg.value} / ${total}`; };
+  rg.onchange = () => { jump(+rg.value); rg.blur(); };
+  $("#r-back", R).onclick = quit;
+  $("#a-prev", R).onclick = () => b.previous && openBook(b.previous.id); $("#a-next", R).onclick = () => b.next && openBook(b.next.id);
+  $("#a-undo", R).onclick = undo; $("#a-pages", R).onclick = pagesSheet; $("#a-mark", R).onclick = () => toggleMark();
+  $("#r-more", R).onclick = (e) => moreMenu(e.currentTarget);
+  $$(".ui", R).forEach((u) => u.addEventListener("click", () => uiOn && setUi(true)));
+  api("/api/reading-marks").then((m) => { marks = m[bookId]?.pages || []; acts(); }).catch(() => {});
   const fsEl = document.documentElement;
   const canFs = !!(fsEl.requestFullscreen || fsEl.webkitRequestFullscreen);
   const isFs = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
@@ -453,7 +536,7 @@ export async function viewReader(bookId) {
     persist(); render();
   };
   $("#r-set", R).onclick = () => {
-    const sh = sheet(`<h2>Réglages de lecture</h2>${innerWidth < 560 ? `<div class="btns" style="margin-bottom:14px">${P.panels ? `<button class="btn" id="s-map">${ic("page")} Toutes les cases</button>` : ""}<button class="btn" id="s-full">${ic("expand")} Plein écran</button></div>` : ""}
+    const sh = sheet(`<h2>Réglages de lecture</h2>${innerWidth < 560 && P.panels ? `<div class="btns" style="margin-bottom:14px"><button class="btn" id="s-map">${ic("page")} Toutes les cases</button></div>` : ""}
       <div class="list" id="m-list">${MODES.map((m) => `<div class="li mode-li ${P.mode === m.id ? "on" : ""}" data-m="${m.id}"><div class="ph">${ic({ rtl: "left", ltr: "right", vertical: "down", webtoon: "scroll" }[m.id])}</div><div class="tx"><b>${m.label}${m.id === auto ? ' <span class="badge sky">conseillé</span>' : ""}</b><span>${m.desc}</span></div></div>`).join("")}</div>
       <div class="h3" style="margin-top:18px">Options</div>
       <div class="switch-line" data-o="panels"><span class="switch ${P.panels ? "on" : ""}"></span><span><b style="color:var(--text)">Lire case par case</b><br>Chaque case est agrandie, bulles comprises</span></div>
@@ -475,7 +558,6 @@ export async function viewReader(bookId) {
       <p class="muted" style="font-size:12px;margin:8px 2px 0">Réglage actuel : ${esc(R0.scope_label || "automatique")}. Une série réglée à part garde son propre mode.</p>
       <p class="muted" style="font-size:12.5px;margin-top:14px">Le mode est enregistré sur le serveur (identique sur tous tes appareils). Touche les côtés ou glisse le doigt pour avancer, le centre pour les menus. En case par case : deux appuis ou deux doigts pour zoomer, appui long pour revoir la page entière.</p>`);
     if ($("#s-map", sh)) $("#s-map", sh).onclick = () => { closeSheet(); $("#r-map", R).click(); };
-    if ($("#s-full", sh)) $("#s-full", sh).onclick = () => { closeSheet(); $("#r-full", R).click(); };
     $("#scope", sh).onclick = (e) => { const bt = e.target.closest("button"); if (!bt) return; scope = bt.dataset.s; $$("#scope button", sh).forEach((x) => x.classList.toggle("on", x === bt)); persist(); toast("Réglage appliqué à " + bt.textContent); };
     $("#m-list", sh).onclick = (e) => { const li = e.target.closest(".mode-li"); if (!li) return; P.mode = li.dataset.m; if (P.mode === "webtoon" && P.panels) { P.panels = false; toast("Webtoon : défilement continu, sans découpage en cases"); } persist(); closeSheet(); render(); };
     $$(".switch-line", sh).forEach((l) => (l.onclick = () => { const k = l.dataset.o; P[k] = !P[k]; $(".switch", l).classList.toggle("on", P[k]); if (k === "overview") { all.default = { ...(all.default || {}), ovSet: true }; persistDevice(); } else if (k === "mini") persistDevice(); else persist(); render(); }));
@@ -488,7 +570,7 @@ export async function viewReader(bookId) {
   render();
   try { if (!localStorage.getItem("cm.tip.panels") && P.mode !== "webtoon" && !P.panels) { localStorage.setItem("cm.tip.panels", "1"); setTimeout(() => toast("Bouton « Cases » en haut : lis case par case"), 900); } } catch (e) {}
   cleanup = () => {
-    scene.stop();
+    scene.stop(); flush(); $(".pop")?.remove();
     removeEventListener("keydown", onKey); removeEventListener("resize", onResize); clearTimeout(uiT); document.body.classList.remove("reading");
     document.removeEventListener("fullscreenchange", onFs); document.removeEventListener("webkitfullscreenchange", onFs);
     try { if (isFs()) Promise.resolve((document.exitFullscreen || document.webkitExitFullscreen).call(document)).catch(() => {}); } catch (e) {}

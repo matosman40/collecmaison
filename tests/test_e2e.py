@@ -153,7 +153,9 @@ def handler(req: httpx.Request):
             return httpx.Response(200, json=kbook(3))
         if p == "/api/v1/books/B2/previous":
             return httpx.Response(200, json=kbook(1))
-        if p == "/api/v1/books/B2/read-progress" and req.method == "PATCH":
+        if p == "/api/v1/books/B2/read-progress" and req.method in ("PATCH", "DELETE"):
+            return httpx.Response(204)
+        if p == "/api/v1/series/S1/read-progress" and req.method in ("POST", "DELETE"):
             return httpx.Response(204)
         if p.endswith("/thumbnail"):
             return httpx.Response(200, content=b"\xff\xd8thumb", headers={"content-type": "image/jpeg"})
@@ -248,6 +250,13 @@ ok(b["pages"] == 20 and b["next"]["id"] == "B3" and b["reading_direction"] == "R
 ok(c.get("/api/komga/books/B2/pages/3").content.startswith(b"\xff\xd8"), "page servie par CollecMaison")
 ok(c.post("/api/komga/books/B2/progress", json={"page": 12}).json()["ok"], "progression enregistrée dans Komga")
 ok(any(m == "PATCH" and "read-progress" in u for m, u in CALLS), "PATCH read-progress envoyé")
+ok(c.delete("/api/komga/books/B2/progress").json()["ok"] and ("DELETE", "http://komga.test/api/v1/books/B2/read-progress") in CALLS, "tome remis à non lu")
+ok(c.put("/api/komga/series/S1/progress", json={"completed": True}).json()["ok"] and ("POST", "http://komga.test/api/v1/series/S1/read-progress") in CALLS, "série marquée lue")
+ok(c.get("/api/komga/books/B2/pages/3/thumb").status_code == 200, "vignette de page")
+c.put("/api/reading-marks/B2", json={"page": 7, "on": True, "title": "One Piece", "number": "2"}); c.put("/api/reading-marks/B2", json={"page": 3, "on": True})
+ok(c.get("/api/reading-marks").json()["B2"] == {"title": "One Piece", "number": "2", "pages": [3, 7]}, "marque-pages enregistrés")
+c.put("/api/reading-marks/B2", json={"page": 3, "on": False}); c.put("/api/reading-marks/B2", json={"page": 7, "on": False})
+ok("B2" not in c.get("/api/reading-marks").json(), "marque-pages retirés")
 
 # mode de lecture par défaut : bibliothèque < dossier < série
 ok(b["reading"]["mode"] == "rtl", "sens manga repris de Komga")

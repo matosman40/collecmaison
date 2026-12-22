@@ -19,10 +19,10 @@ export async function viewStats() {
     <div class="kpis">
       <div class="kpi"><div class="l">Dépensé</div><div class="v">${eur(s.spent, true)}</div></div>
       <div class="kpi"><div class="l">Plus-value latente</div><div class="v ${gain >= 0 ? "pos" : "neg"}">${gain >= 0 ? "+" : ""}${eur(gain, true)}</div></div>
-      <div class="kpi"><div class="l">Ventes (${s.sold.n})</div><div class="v gold">${eur(s.sold.revenue, true)}</div></div>
+      <div class="kpi"><div class="l">Ventes (${s.sold.n})</div><div class="v">${eur(s.sold.revenue, true)}</div></div>
       <div class="kpi"><div class="l">Bénéfice des ventes</div><div class="v ${s.sold.profit >= 0 ? "pos" : "neg"}">${eur(s.sold.profit, true)}</div></div>
-      <div class="kpi"><div class="l">${ic("series")} Lecture</div><div class="v gold">${eur(s.by_category.filter((c) => READING.includes(c.category)).reduce((v, c) => v + c.value, 0), true)}</div></div>
-      <div class="kpi"><div class="l">${ic("c_jouet")} Objets</div><div class="v gold">${eur(s.by_category.filter((c) => !READING.includes(c.category)).reduce((v, c) => v + c.value, 0), true)}</div></div></div>
+      <div class="kpi"><div class="l">Livres et BD</div><div class="v">${eur(s.by_category.filter((c) => READING.includes(c.category)).reduce((v, c) => v + c.value, 0), true)}</div></div>
+      <div class="kpi"><div class="l">Autres objets</div><div class="v">${eur(s.by_category.filter((c) => !READING.includes(c.category)).reduce((v, c) => v + c.value, 0), true)}</div></div></div>
     <div class="panel"><h3>Par type d'objet</h3><div class="bars">${s.by_category.map((c, i) => `<div class="bar"><span>${cat(c.category).icon} ${esc(cat(c.category).label)}</span>
       <div class="track"><div class="fill" style="width:${(c.value / maxC) * 100}%;animation-delay:${i * 60}ms"></div></div><span class="val">${eur(c.value, true)}</span></div>`).join("") || `<div class="loading">Rien pour l'instant</div>`}</div></div>
     ${s.top.length ? `<div class="panel"><h3>Les plus précieux</h3><div class="list">${s.top.map((t) => `<a class="li" href="#/item/${t.id}">${coverSrc(t) ? `<img src="${esc(coverSrc(t))}" loading="lazy">` : `<div class="ph">${cat(t.category).icon}</div>`}

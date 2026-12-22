@@ -1,4 +1,5 @@
 // Bibliothèque : étagères, galerie, tableau — papier, mixte ou numérique (Komga)
+import { ambient } from "./ambient.js";
 import { from as carry, level } from "./motion.js";
 import { $, $$, S, api, esc, eur, toast, sheet, closeSheet, ic, cat, condShort, condClass, condLabel, coverSrc, statusLabel, complLabel,
   shapeFor, imgOr, allConds, debounce, trioHTML, view, popover } from "./core.js";
@@ -173,16 +174,16 @@ export function bookHTML(g, i = 0) {
   const chap = g.komga && g.komga.books > 150;   // Komga en chapitres (scans) : pas comparable aux tomes
   const tot = g.total || (g.missing && !chap ? g.count + g.missing : 0), miss = !g.digital_only && !chap ? g.missing || 0 : 0;
   const tags = [];
-  if (g.digital_only) tags.push(`<span class="tag digital" title="Uniquement sur Komga">${ic("server")}${g.komga.books}</span>`);
-  else if (series) tags.push(`<span class="tag serie" title="Série : ${g.count} tome${g.count > 1 ? "s" : ""}">${ic("series")}${g.count}</span>`);
-  else if (g.qty > 1) tags.push(`<span class="tag" title="${g.qty} exemplaires">×${g.qty}</span>`);
-  if (g.komga && !g.digital_only) tags.push(`<span class="tag digital" title="Aussi sur Komga : ${g.komga.books} ${chap ? "chapitres" : "tomes"}">${ic("server")}</span>`);
-  const sub = g.digital_only ? "Numérique" : miss ? `<em class="miss">${miss} manquant${miss > 1 ? "s" : ""}</em>` : series && tot && g.count >= tot ? `<em class="full">Complète</em>` : series ? (g.count > 1 ? `${g.count} tomes` : g.volumes?.length ? `Tome ${esc(g.volumes[0])}` : esc(g.subtitle || "")) : esc(g.subtitle || "");
+  if (!series && g.qty > 1) tags.push(`<span class="tag" title="${g.qty} exemplaires">×${g.qty}</span>`);
+  // le nombre de tomes est sur une plaque vissée au bord de l'étagère : la couverture reste entière
+  const nb = g.digital_only ? g.komga.books : g.count, plaque = series && nb > 1 ? `<span class="plq">${nb} ${g.digital_only && chap ? "chap." : "tomes"}</span>` : "";
+  const kom = g.komga && !g.digital_only ? `<span class="on-k" title="Aussi sur Komga : ${g.komga.books} ${chap ? "chapitres" : "tomes"}">${ic("server")}</span>` : "";
+  const sub = g.digital_only ? "Numérique" : miss ? `<em class="miss">${miss} manquant${miss > 1 ? "s" : ""}</em>` : series && tot && g.count >= tot ? `<em class="full">Complète</em>` : series ? (g.count > 1 ? esc(g.subtitle || "") : g.volumes?.length ? `Tome ${esc(g.volumes[0])}` : esc(g.subtitle || "")) : esc(g.subtitle || "");
   const prog = g.komga && g.komga.books ? (g.komga.read / g.komga.books) * 100 : 0;
   return `<div class="book ${shapeFor(g.category)}" tabindex="0" role="button" aria-label="${esc(g.title)}" data-key="${esc(g.key)}" data-cat="${g.category}">
     ${series && g.count > 1 ? `<div class="stack b"></div><div class="stack a"></div>` : ""}
-    <div class="bc ${g.category === "film" ? caseOf(g.platform)?.cls || "" : ""}" data-label="${g.category === "film" ? esc(caseOf(g.platform)?.label || "") : ""}">${imgOr(g.cover, g.title, "", series ? "" : g.subtitle || "")}${tags.length ? `<div class="tags">${tags.join("")}</div>` : ""}${prog ? `<div class="pg"><i style="width:${prog}%"></i></div>` : ""}</div>
-    <div class="cap"><b>${esc(g.title)}</b><span>${sub || "&nbsp;"}</span>${series && tot > 1 && !g.digital_only ? `<i class="cbar"><u style="width:${Math.min(100, (g.count / tot) * 100)}%"></u></i>` : ""}</div></div>`;
+    <div class="bc ${g.category === "film" ? caseOf(g.platform)?.cls || "" : ""}" data-label="${g.category === "film" ? esc(caseOf(g.platform)?.label || "") : ""}">${imgOr(g.cover, g.title, "", series ? "" : g.subtitle || "")}${tags.length ? `<div class="tags">${tags.join("")}</div>` : ""}${prog ? `<div class="pg"><i style="width:${prog}%"></i></div>` : ""}</div>${plaque}
+    <div class="cap"><b>${esc(g.title)}</b><span>${sub || "&nbsp;"}${kom}</span>${series && tot > 1 && !g.digital_only ? `<i class="cbar"><u style="width:${Math.min(100, (g.count / tot) * 100)}%"></u></i>` : ""}</div></div>`;
 }
 
 // ------------------------------------------------------------ « prendre un livre » sur l'étagère
@@ -198,6 +199,7 @@ export async function pickBook(bookEl, g, opt = {}) {
   panel.innerHTML = `<div class="slot ${shape}"></div><div class="pick-info"><div class="spinner"></div></div>`;
   const close = Object.assign(document.createElement("button"), { className: "ibtn pick-close", innerHTML: ic("close", 'style="width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2"') });
   document.body.append(bg, panel, close);
+  ambient(bg, src);
   document.body.style.overflow = "hidden";
   const slot = $(".slot", panel);
   const to = slot.getBoundingClientRect();

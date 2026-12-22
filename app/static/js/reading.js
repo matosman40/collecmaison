@@ -1,4 +1,5 @@
 // Komga : accueil numérique, fiches série (papier + numérique), liseuse intégrée
+import { ambient } from "./ambient.js";
 import { nextBook, shelfHTML } from "./bilan.js";
 import { saved, has } from "./offline.js";
 import { $, $$, S, api, esc, eur, toast, sheet, closeSheet, ic, cat, condShort, condLabel, linksHTML, quickLinks, imgOr, view, fakeCover, debounce, readMenu, setRead, popover } from "./core.js";
@@ -120,7 +121,7 @@ export async function viewSerie(source, a, b) {
       <span class="sx-cv">${ghost ? `<span class="sx-ph">${esc(t.number)}</span>` : fakeCover(`${d.title} — Tome ${t.number}`)}${img ? `<img src="${esc(img)}" loading="lazy" alt="" onerror="this.remove()">` : ""}
         ${t.komga?.progress && !t.komga.completed ? `<i class="sx-pg" style="--p:${t.komga.progress}%"></i>` : ""}</span>
       <span class="sx-tl"><b>${t.number === "?" ? esc(p?.title || "Livre") : `Tome ${esc(t.number)}`}</b>${ghost ? (wished.has(String(t.number)) ? `<em class="w">envie</em>` : `<em>manquant</em>`)
-        : `${p ? `<em class="c-${esc(p.condition || "x")}">${esc(condShort(p.condition) || "papier")}${qty > 1 ? ` ×${qty}` : ""}</em>` : ""}${t.komga ? `<em class="dg">${t.komga.completed ? "lu" : "Komga"}</em>` : ""}`}</span></button>`;
+        : `${p ? `<em class="c-${esc(p.condition || "x")}">${esc(condShort(p.condition) || "papier")}${qty > 1 ? ` ×${qty}` : ""}</em>` : ""}${t.komga ? (t.komga.completed ? `<em class="dg">${ic("check")} Lu</em>` : p ? `<em class="kk" title="Aussi sur Komga">${ic("server")}</em>` : `<em class="dg">À lire</em>`) : ""}`}</span></button>`;
   };
 
   const draw = () => {
@@ -187,6 +188,7 @@ export async function viewSerie(source, a, b) {
       ${missing.length && sx.tab !== "missing" ? `<button class="sx-alert" id="s-alert"><b>${ic("warn")} ${plural(missing.length, "tome")} manquant${missing.length > 1 ? "s" : ""}</b><span>${esc(d.missing_ranges || "")}</span><em>Voir</em></button>` : ""}
       <div class="sx-tabs">${tabs.map(([key, l, n]) => `<button data-t="${key}" class="${sx.tab === key ? "on" : ""} ${key === "missing" && n ? "sx-tab-miss" : ""}">${l}<span>${n}</span></button>`).join("")}</div>
       <div class="sx-body">${body}</div>`;
+    ambient($(".sx-hero", v), cover);
     const ca = $("#c-alert", v); if (ca) ca.onclick = () => { sx.tab = "catalog"; draw(); };
     const cr = $("#c-retry", v); if (cr) cr.onclick = () => { sx.cat = null; sx.catLoading = ""; api(`/api/series/catalog?${new URLSearchParams({ name: d.title, author: d.authors || "", refresh: 1 })}`).then((r) => { sx.cat = r; draw(); }); };
     $$(".sx-tome[data-ci]", v).forEach((el) => (el.onclick = () => catBook(d, cg.books[+el.dataset.ci], category)));

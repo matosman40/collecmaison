@@ -148,7 +148,7 @@ function draw() {
   }
   $("#vgrid").innerHTML = `<div class="vgrid">${list.map((g, i) => `<div class="vcard" data-i="${data.items.indexOf(g)}" tabindex="0" role="button" aria-label="${esc(g.title)}">
       <div class="vposter ${caseFor(g)?.cls || ""}" data-label="${esc(caseFor(g)?.label || "")}">${g.poster ? `<img loading="lazy" src="${esc(g.poster)}" alt="" onerror="this.remove()">` : ""}${fakeCover(g.title)}
-        ${g.plex?.viewed ? `<span class="vseen" title="Vu dans Plex">✓</span>` : ""}${g.kind === "serie" ? `<span class="vkind">Série${g.seasons_owned?.length === 1 ? ` · S${g.seasons_owned[0]}` : ""}</span>` : ""}${g.match != null && g.match < 0.75 ? `<span class="vcheck" title="Identification peu sûre : ouvre la fiche puis « Corriger »">À vérifier</span>` : ""}</div>
+        ${g.plex?.viewed ? `<span class="vseen" title="Vu dans Plex">${ic("check")}</span>` : ""}${g.match != null && g.match < 0.75 ? `<span class="vcheck" title="Identification peu sûre : ouvre la fiche puis « Corriger »">À vérifier</span>` : ""}</div>
       <div class="vt">${esc(g.title)}</div><div class="vy">${esc([g.year, g.kind === "serie" && seasonsOf(g) ? `${seasonsOf(g)} saison${seasonsOf(g) > 1 ? "s" : ""}` : g.duration ? `${g.duration} min` : ""].filter(Boolean).join(" · "))}${g.imdb ? ` · <span class="vimdb">★ ${esc(g.imdb)}</span>` : g.rt ? ` · ${rtIcon(g.rt)} ${esc(g.rt)}` : ""}</div><div class="vbs">${badges(g)}</div>${missSeasons(g) ? `<div class="vseasons">${ic("warn")} ${missSeasons(g)} saison${missSeasons(g) > 1 ? "s" : ""} manquante${missSeasons(g) > 1 ? "s" : ""}</div>` : ""}</div>`).join("")}</div>`;
   $$(".vcard").forEach((c) => (c.onclick = () => detail(data.items[+c.dataset.i])));
 }

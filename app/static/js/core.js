@@ -215,10 +215,10 @@ export function verdictHTML(value, asked) {
   else if (profit > -1) { cls = "v-meh"; txt = "Marge faible"; }
   return `<div class="verdict ${cls}"><div>${txt}<small>Revente ≈ ${eur(value)} − ${Math.round(fees * 100)} % de frais = ${eur(net)} net</small></div><div class="m">${profit >= 0 ? "+" : ""}${eur(profit)}</div></div>`;
 }
-export function trioHTML(value) {
+export function trioHTML(value, short) {
   const r = resale(value);
-  return `<div class="trio">
-    <div><small>Valeur</small><span class="val">${eur(value)}</span><span class="hint">selon l'état</span></div>
+  return `<div class="trio ${short ? "two" : ""}">
+    ${short ? "" : `<div><small>Valeur</small><span class="val">${eur(value)}</span><span class="hint">selon l'état</span></div>`}
     <div><small>Revente nette</small><span class="val">${eur(r.net)}</span><span class="hint">− ${Math.round(r.fees * 100)} % frais/port</span></div>
     <div><small>Achat max</small><span class="val">${eur(r.maxBuy)}</span><span class="hint">pour +${Math.round(r.margin * 100)} %</span></div></div>`;
 }
@@ -246,7 +246,7 @@ export function chartSVG(values, h = 90) {
   const id = "g" + Math.random().toString(36).slice(2, 7);
   return `<svg class="chart" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><defs><linearGradient id="${id}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#e8b04a" stop-opacity=".35"/><stop offset="1" stop-color="#e8b04a" stop-opacity="0"/></linearGradient></defs>
     <polygon points="0,${h} ${line} ${w},${h}" fill="url(#${id})"/><polyline points="${line}" fill="none" stroke="#f7d48d" stroke-width="2.2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>
-    <circle cx="${pts[pts.length - 1][0]}" cy="${pts[pts.length - 1][1]}" r="3.5" fill="#f7d48d"/></svg>`;
+    <path d="M${pts[pts.length - 1][0] - 1.5} ${pts[pts.length - 1][1]}h.01" stroke="#f7d48d" stroke-width="9" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>`;
 }
 // « T.3 » seulement si le titre ne porte pas déjà le numéro
 export const volLabel = (title, vol) => (vol && !new RegExp(`(tome|t\\.|vol\\.?)\\s*0*${String(vol).replace(".", "\\.")}\\b`, "i").test(title || "") ? ` T.${vol}` : "");

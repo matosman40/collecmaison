@@ -1,6 +1,7 @@
 // Fiche objet + formulaire (champs adaptés à chaque type d'objet)
 import { spineHTML, tintSpines } from "./spines.js";
 import { analyseSheet } from "./quality.js";
+import { ambient } from "./ambient.js";
 import { shelve } from "./motion.js";
 import { $, $$, S, api, esc, eur, toast, sheet, closeSheet, ic, cat, condsFor, condLabel, condClass, complLabel, statusLabel, coverSrc, coefFor,
   pickerHTML, bindPicker, chartSVG, linksHTML, quickLinks, searchQueryFor, trioHTML, shapeFor, tilt, shrink, lightbox, round2, view, caseOf, volLabel, popover, fakeCover } from "./core.js";
@@ -163,17 +164,17 @@ export async function viewItem(id) {
         ${it.photos.map((p) => `<div class="ph"><img src="/media/photos/${encodeURIComponent(p.filename)}" loading="lazy"><button data-pid="${p.id}" title="Supprimer">✕</button></div>`).join("")}
         <label class="add">${ic("camera")}<br>Ajouter<input type="file" accept="image/*" multiple hidden id="ph-in"></label></div></div>
     </div><div>
-      <div class="value-card"><div class="lbl">Valeur estimée${it.quantity > 1 ? " · par exemplaire" : ""}</div><div class="big">${eur(it.estimated_value)}</div>
+      <div class="value-card"><h3>${it.estimated_value != null ? "Détail du prix" : "Valeur estimée"}</h3>${it.estimated_value != null && it.quantity > 1 ? `<div class="line">Un exemplaire : <b style="color:var(--text)">${eur(it.estimated_value)}</b></div>` : ""}
         ${it.quantity > 1 && it.estimated_value != null ? `<div class="line">Total ×${it.quantity} : <b style="color:var(--text)">${eur(it.estimated_value * it.quantity)}</b></div>` : ""}
         ${it.market_value != null ? `<div class="line">Prix du marché ${eur(it.market_value)} × état ${coefFor(c, it.condition, it.completeness).toFixed(2)}</div>` : ""}
         ${gain != null ? `<div class="line ${gain >= 0 ? "pos" : "neg"}" style="font-weight:650;margin-top:4px">${gain >= 0 ? "▲ +" : "▼ "}${eur(gain)} par rapport au prix d'achat</div>` : ""}
         <div class="src">${esc(it.value_source || (it.estimated_value != null ? "Valeur saisie à la main" : "Pas encore de prix automatique"))}${it.value_updated_at ? ` · ${esc(it.value_updated_at)}` : ""}</div>
-        ${it.estimated_value ? trioHTML(it.estimated_value) : ""}
+        ${it.estimated_value ? trioHTML(it.estimated_value, true) : ""}
         ${chartSVG(it.history.map((h) => h.estimated_value))}
         <div class="row" style="margin-top:12px;position:relative;z-index:1"><button class="btn sm" id="b-ref">${ic("refresh")} Actualiser le prix</button><button class="btn sm" id="b-enr">${ic("star")} Infos & image</button></div></div>
       <div class="panel"><h3>Prix réels en occasion</h3>${linksHTML(quickLinks(searchQueryFor(it), c, it.game))}</div>
     </div></div>`;
-  tilt($("#cv"));
+  ambient($(".hero", v), src); tilt($("#cv"));
   const bindMain = () => { const m = $("#b-main [data-m]"); if (m) m.onclick = () => (m.dataset.m === "sold" ? sold() : forSale()); };
   bindMain();
   if (BOOK) api(`/api/items/${id}/links`).catch(() => ({})).then((l) => {

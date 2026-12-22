@@ -71,12 +71,63 @@ const P = {
   type: '<path d="M4 7V4h16v3M9 20h6M12 4v16"/>',
   spines: '<rect x="3" y="4" width="4" height="16" rx="1"/><rect x="8.5" y="6" width="3.5" height="14" rx="1"/><rect x="13.5" y="3" width="3" height="17" rx="1"/><path d="M18 6.5l2.8-.8 2 14-2.8.8z"/>',
   film: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18M3 15h18M7 5v4M12 5v4M17 5v4M7 15v4M12 15v4M17 15v4"/>',
+  expand: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+  panels: '<rect x="3" y="3" width="11" height="8" rx="1"/><rect x="16.5" y="3" width="4.5" height="8" rx="1"/><rect x="3" y="13.5" width="5" height="7.5" rx="1"/><rect x="10.5" y="13.5" width="10.5" height="7.5" rx="1"/>',
+  page: '<rect x="5" y="3" width="14" height="18" rx="1.5"/><path d="M5 10h14M12 10v11"/>',
+  tune: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+  left: '<path d="M15 5l-7 7 7 7"/>', right: '<path d="M9 5l7 7-7 7"/>', up: '<path d="M5 15l7-7 7 7"/>', down: '<path d="M5 9l7 7 7-7"/>', scroll: '<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M12 7v10M9 14l3 3 3-3"/>',
+  home: '<path d="M4 11l8-7 8 7"/><path d="M6 9.5V20h12V9.5"/><path d="M10 20v-6h4v6"/>',
+  menu: '<path d="M4 7h16M4 12h16M4 17h10"/>',
+  more: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
+  series: '<rect x="8" y="4" width="12" height="16" rx="1.5"/><path d="M5 6v13M2.5 8v9"/>',
+  refresh: '<path d="M20 11a8 8 0 0 0-14.3-4L4 9"/><path d="M4 4v5h5"/><path d="M4 13a8 8 0 0 0 14.3 4l1.7-2"/><path d="M20 20v-5h-5"/>',
+  fix: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M20 20l-4.8-4.8"/><path d="M8 10.7l1.8 1.8 3.4-3.6"/>',
+  warn: '<path d="M12 4l9 16H3z"/><path d="M12 10v4.5M12 17.3v.2"/>',
+  server: '<rect x="3" y="4" width="18" height="7" rx="1.8"/><rect x="3" y="13" width="18" height="7" rx="1.8"/><path d="M7 7.5h.1M7 16.5h.1"/>',
+  cloud: '<path d="M7 18a4.5 4.5 0 0 1-.6-9A6 6 0 0 1 18 10.2 4 4 0 0 1 17.5 18z"/>',
+  pin: '<path d="M12 21s7-6 7-11.5A7 7 0 0 0 5 9.500C5 15 12 21 12 21z"/><circle cx="12" cy="9.500" r="2.300"/>',
+  euro: '<path d="M18 6.500A7 7 0 1 0 18 17.500"/><path d="M4 10.500h9M4 13.500h8"/>',
+  tag: '<path d="M4 4h8l8 8-8 8-8-8z"/><circle cx="8.500" cy="8.500" r="1.200"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
+  image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.500" cy="9.500" r="1.700"/><path d="M4 18l5.500-5.500L13 16l3-3 4.500 4.500"/>',
+  spark: '<path d="M12 3l1.900 5.600L19.500 10.500l-5.600 1.900L12 18l-1.900-5.600L4.500 10.500l5.600-1.900z"/><path d="M19 16v4M17 18h4"/>',
+  download: '<path d="M12 4v11M7.500 11L12 15.500 16.500 11"/><path d="M4 20h16"/>',
+  upload: '<path d="M12 16V5M7.500 9L12 4.500 16.500 9"/><path d="M4 20h16"/>',
+  ext: '<path d="M8 16L17 7M9.500 7H17v7.500"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6.500 7l1 13h9l1-13"/>',
+  edit: '<path d="M4 20l1-4.500L16 4.500 19.500 8 8.500 19z"/><path d="M14 6.500L17.500 10"/>',
+  clock: '<circle cx="12" cy="12" r="8.500"/><path d="M12 7v5.300l3.500 2"/>',
+  disc: '<circle cx="12" cy="12" r="8.500"/><circle cx="12" cy="12" r="2.500"/><path d="M12 6.500a5.500 5.500 0 0 1 5.500 5.500"/>',
+  tv: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M8 21h8M9 2.500L12 6l3-3.500"/>',
+  play: '<path d="M8 5l11 7-11 7z"/>', check: '<path d="M5 12.500l4.500 4.500L19 7.500"/>', lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+  list: '<path d="M9 6h11M9 12h11M9 18h11M4.500 6h.1M4.500 12h.1M4.500 18h.1"/>', torch: '<path d="M8 3h8l-1.500 6v11h-5V9z"/><path d="M12 12v2.500"/>',
+  pulse: '<path d="M3 12h4l2.500-6 4 12 2.500-6h5"/>', dice: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8.500 8.500h.1M15.500 8.500h.1M12 12h.1M8.500 15.500h.1M15.500 15.500h.1"/>',
+  shuffle: '<path d="M3 7h4l10 10h4M3 17h4l3-3M14 10l3-3h4"/><path d="M18.500 4.500L21 7l-2.500 2.500M18.500 14.500L21 17l-2.500 2.500"/>',
+  c_livre: '<path d="M5 4.500A1.500 1.500 0 0 1 6.500 3H19v15H6.500A1.500 1.500 0 0 0 5 19.500z"/><path d="M5 19.500A1.500 1.500 0 0 0 6.500 21H19v-3"/>',
+  c_manga: '<rect x="4" y="3" width="16" height="18" rx="1.500"/><path d="M4 10h16M13 3v7M10 10v11"/>',
+  c_bd: '<path d="M4 5h16v11h-8l-4 4v-4H4z"/><path d="M8 9h8M8 12h5"/>',
+  c_livre_enfant: '<path d="M12 7c-2.500-2-5.500-2.500-9-2v13c3.500-.5 6.500 0 9 2 2.500-2 5.500-2.500 9-2V5c-3.500-.5-6.500 0-9 2z"/><path d="M16.500 9.500l.7 1.500 1.600.2-1.200 1.100.3 1.600-1.400-.8-1.400.8.3-1.600-1.200-1.100 1.600-.2z"/>',
+  c_livre_bebe: '<rect x="5" y="5" width="14" height="14" rx="3.500"/><circle cx="12" cy="12" r="3"/>',
+  c_magazine: '<path d="M5 3h11v18H5z"/><path d="M16 7h3v12a2 2 0 0 1-2 2"/><path d="M8 7h5M8 11h5M8 15h3"/>',
+  c_cd: '<circle cx="12" cy="12" r="8.500"/><circle cx="12" cy="12" r="2.500"/>',
+  c_vinyle: '<circle cx="12" cy="12" r="8.500"/><circle cx="12" cy="12" r="5.500"/><circle cx="12" cy="12" r="1.200"/>',
+  c_film: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7.500 5v14M16.500 5v14M3 9.700h4.500M3 14.300h4.500M16.500 9.700H21M16.500 14.300H21"/>',
+  c_jeu_video: '<path d="M7 8h10a4.500 4.500 0 0 1 4.300 5.600l-.7 2.700a2.300 2.300 0 0 1-4 .8L15 15H9l-1.600 2.100a2.300 2.300 0 0 1-4-.8l-.7-2.700A4.500 4.500 0 0 1 7 8z"/><path d="M8 10.500v2.500M6.700 11.700h2.500M15.500 11.700h.1M17.500 11.700h.1"/>',
+  c_console: '<circle cx="12" cy="6" r="2.500"/><path d="M12 8.500V14"/><rect x="4" y="14" width="16" height="6" rx="2"/><path d="M16.500 17h.1"/>',
+  c_jouet: '<circle cx="7" cy="6.500" r="2.300"/><circle cx="17" cy="6.500" r="2.300"/><circle cx="12" cy="10" r="5"/><path d="M7.500 14.500C6 16 5.500 18 6 20.500h12c.5-2.500 0-4.500-1.500-6"/><path d="M10.300 9.500h.1M13.700 9.500h.1M11.300 11.800h1.400"/>',
+  c_lego: '<rect x="3" y="9" width="18" height="10" rx="1.200"/><path d="M6 9V6h4v3M14 9V6h4v3"/>',
+  c_jeu_societe: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8.500 8.500h.1M15.500 8.500h.1M12 12h.1M8.500 15.500h.1M15.500 15.500h.1"/>',
+  c_carte: '<rect x="3.500" y="5" width="11" height="15" rx="1.800"/><path d="M17 4.500l3 .8a1 1 0 0 1 .7 1.200L17.500 18"/><path d="M9 10l1.800 2.500L9 15l-1.800-2.500z"/>',
+  c_maison: '<path d="M9 3h6l3 8H6z"/><path d="M12 11v8M8 20h8"/>',
+  c_autre: '<path d="M4 8l8-4 8 4v8l-8 4-8-4z"/><path d="M4 8l8 4 8-4M12 12v8"/>',
   phone: '<rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/>',
 };
-export const ic = (name, extra = "") => `<svg viewBox="0 0 24 24" ${extra}>${P[name] || ""}</svg>`;
+export const ic = (name, extra = "") => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true" ${extra}>${P[name] || ""}</svg>`;
+// les catégories arrivent du serveur avec un pictogramme texte (utile dans les menus déroulants) : l'interface utilise les icônes au trait
+export const dressMeta = (m) => { m.categories.forEach((c) => { c.emoji = c.icon; c.icon = ic(P["c_" + c.id] ? "c_" + c.id : "c_autre"); }); return m; };
 
 // ------------------------------------------------------------ catalogue
-export const cat = (id) => (S.meta?.categories || []).find((c) => c.id === id) || { id, label: id, icon: "📦" };
+export const cat = (id) => (S.meta?.categories || []).find((c) => c.id === id) || { id, label: id, icon: ic("c_autre"), emoji: "" };
 export const allConds = () => [...(S.meta?.conditions || []), ...(S.meta?.conditions_cards || [])];
 export const condInfo = (id) => allConds().find((c) => c.id === id);
 export const condLabel = (id) => condInfo(id)?.label || "";
@@ -240,7 +291,7 @@ export function bindCopy(root) {
 }
 export async function openPhoneSheet() {
   const sh = sheet(`<h2>Ouvrir sur le téléphone</h2><div id="pa"><div class="spinner"></div></div>
-    <p class="muted" style="font-size:12.5px;margin-top:16px">Mets un mot de passe dans ⚙ Réglages : avec ce lien, l'appli est accessible depuis Internet.</p>`);
+    <p class="muted" style="font-size:12.5px;margin-top:16px">Mets un mot de passe dans les Réglages : avec ce lien, l'appli est accessible depuis Internet.</p>`);
   $("#pa", sh).innerHTML = await phoneAccessHTML();
   bindCopy(sh);
 }
@@ -299,3 +350,21 @@ export function countUp(root = document) {
     requestAnimationFrame(step);
   });
 }
+
+
+// ------------------------------------------------------------ petit menu accroché à un bouton
+export function popover(btn, items) {
+  const old = $(".pop"); if (old) { old.remove(); if (old._b === btn) return; }
+  const p = Object.assign(document.createElement("div"), { className: "pop" }); p._b = btn; p.setAttribute("role", "menu");
+  p.innerHTML = items.filter(Boolean).map((x, i) => `<${x.href ? `a href="${esc(x.href)}"` : "button"} role="menuitem" data-i="${i}" class="${x.danger ? "danger" : ""}">${ic(x.icon)}<span>${esc(x.label)}</span></${x.href ? "a" : "button"}>`).join("");
+  document.body.append(p);
+  const r = btn.getBoundingClientRect(), w = p.offsetWidth, h = p.offsetHeight;
+  p.style.left = `${Math.max(10, Math.min(innerWidth - w - 10, r.right - w))}px`; p.style.top = `${r.bottom + h + 14 > innerHeight ? Math.max(10, r.top - h - 8) : r.bottom + 8}px`;
+  const done = () => { p.remove(); removeEventListener("pointerdown", out, true); removeEventListener("keydown", key, true); removeEventListener("scroll", done, true); };
+  const out = (e) => { if (!p.contains(e.target) && !btn.contains(e.target)) done(); }, key = (e) => { if (e.key === "Escape") { e.stopPropagation(); done(); btn.focus(); } };
+  addEventListener("pointerdown", out, true); addEventListener("keydown", key, true); addEventListener("scroll", done, true);
+  const L = items.filter(Boolean); p.onclick = (e) => { const b = e.target.closest("[data-i]"); if (!b) return; done(); const f = L[+b.dataset.i].on; f && f(); };
+  $("button, a", p)?.focus({ preventScroll: true });
+}
+// cartes et livres activables au clavier
+if (typeof document !== "undefined") document.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target.matches?.(".book, .vcard, .spine")) { e.preventDefault(); e.target.click(); } });

@@ -5,6 +5,8 @@
 //    sinon on la lit en « parties » dont les coupes tombent d'abord dans les gouttières, sinon à l'endroit le moins chargé,
 //    et jamais au milieu d'une ligne ou d'une bulle quand on peut l'éviter.
 
+import { findBubbles } from "./bubbles.js";
+
 const cache = new Map();                      // clé de page -> analyse (quelques pages seulement)
 export const ZOOM_MAX = 4;
 export const TEXT_PRIOR = 0.0088;             // taille de texte d'une BD courante / hauteur de référence, si rien n'a pu être mesuré
@@ -21,7 +23,7 @@ export function analysePage(img, key) {
   try { pg = analyse(img); } catch (e) { pg = null; }
   if (!pg) {
     const W0 = img.naturalWidth || img.width || 1, H0 = img.naturalHeight || img.height || 1;
-    pg = { W0, H0, ref: refOf(W0, H0), sc: 1, lines: [], blocks: [], cap: 0, glyphs: 0, failed: true, profile: () => null };
+    pg = { W0, H0, ref: refOf(W0, H0), sc: 1, lines: [], blocks: [], cap: 0, glyphs: 0, failed: true, bubbles: [], bmap: null, profile: () => null };
   }
   if (key) { cache.set(key, pg); if (cache.size > 5) cache.delete(cache.keys().next().value); }
   return pg;
@@ -104,6 +106,10 @@ function analyse(img) {
   const blocks = makeBlocks(out);
 
   const pg = { W0, H0, ref: refOf(W0, H0), sc, w, h, lines: out, blocks, cap, glyphs, ink, failed: false };
+  const B = findBubbles(pg, gray); pg.bubbles = B.list; pg.bmap = B.map;
+  // une coupe ne doit pas traverser une bulle : son contour réel remplace la marge estimée
+  for (const k of blocks) if (k.b && k.b.closed) { k.x0 = Math.min(k.x0, k.b.x0); k.y0 = Math.min(k.y0, k.b.y0); k.x1 = Math.max(k.x1, k.b.x1); k.y1 = Math.max(k.y1, k.b.y1); }
+  mark("bubbles");
   pg.profile = (axis, a, b, c0, c1) => profile(pg, axis, a, b, c0, c1);
   mark("end"); if (DBG.on) DBG.t = tm;
   return pg;
@@ -385,51 +391,35 @@ export function capIn(pg, r) {
   return glyphs >= 5 ? wquant(pairs, 0.3) : null;
 }
 
-// Un texte (bulle sans contour qui dépasse de sa case, légende juste à côté) ne doit jamais rester à moitié hors de la fenêtre :
-// la case qui le touche est agrandie pour l'inclure en entier.
-export function absorbText(rects, pg) {
-  if (!pg || !pg.blocks || !pg.blocks.length || !rects.length) return rects;
-  const rs = rects.map((r) => ({ x0: r.x, y0: r.y, x1: r.x + r.w, y1: r.y + r.h })), o0 = rs.map((r) => ({ ...r }));   // o0 : cases d'origine (on ne fait pas grossir une case de proche en proche)
-  const gap = (a0, a1, b0, b1) => Math.max(a0 - b1, b0 - a1, 0);
-  for (const k of pg.blocks) {
-    if (k.rx0 === undefined) continue;
-    const mg = 0.5 * k.c, bx0 = Math.max(0, k.rx0 - mg), by0 = Math.max(0, k.ry0 - mg), bx1 = Math.min(pg.W0, k.rx1 + mg), by1 = Math.min(pg.H0, k.ry1 + mg);
-    const A = (k.rx1 - k.rx0) * (k.ry1 - k.ry0);
-    if (!(A > 0)) continue;
-    let best = -1, bo = 0, inside = false;
-    o0.forEach((r, i) => {
-      const ix = Math.min(k.rx1, r.x1) - Math.max(k.rx0, r.x0), iy = Math.min(k.ry1, r.y1) - Math.max(k.ry0, r.y0);
-      if (ix <= 0 || iy <= 0) return;
-      const o = (ix * iy) / A;
-      if (o >= 0.98) inside = true;
-      if (o > bo) { bo = o; best = i; }
-    });
-    if (inside) continue;
-    if (bo <= 0) {                                                 // hors de toute case : rattaché à la case voisine, si elle est tout près et en regard
-      best = -1; let bd = Math.max(3 * k.c, 0.025 * pg.ref);
-      o0.forEach((r, i) => {
-        const dx = gap(k.rx0, k.rx1, r.x0, r.x1), dy = gap(k.ry0, k.ry1, r.y0, r.y1);
-        const ox = Math.min(k.rx1, r.x1) - Math.max(k.rx0, r.x0), oy = Math.min(k.ry1, r.y1) - Math.max(k.ry0, r.y0);
-        const facing = (dy > 0 && ox > 0.3 * (k.rx1 - k.rx0)) || (dx > 0 && oy > 0.3 * (k.ry1 - k.ry0));
-        const d = Math.hypot(dx, dy);
-        if (facing && d < bd) { bd = d; best = i; }
-      });
-      if (best < 0) continue;
-    }
-    const r = rs[best];
-    r.x0 = Math.min(r.x0, bx0); r.y0 = Math.min(r.y0, by0); r.x1 = Math.max(r.x1, bx1); r.y1 = Math.max(r.y1, by1);
+// ------------------------------------------------------------------------------------------------ bulles et cases
+const inter = (a, b) => Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
+// À quelles cases appartient chaque bulle ? Une bulle à cheval est rendue entière dans chacune des cases qu'elle touche vraiment ;
+// une bulle ou une légende hors de toute case va à la case la plus proche. Aucun texte ne reste orphelin.
+function assign(cores, pg) {
+  const own = cores.map(() => []);
+  for (const b of pg.bubbles || []) {
+    const A = Math.max(1, (b.x1 - b.x0) * (b.y1 - b.y0)), T = Math.max(1, (b.t.x1 - b.t.x0) * (b.t.y1 - b.t.y0));
+    let best = -1, bs = 0; const sc = cores.map((c, i) => { const s = Math.max(inter(b, c) / A, inter(b.t, c) / T); if (s > bs + 0.02) { bs = s; best = i; } return s; });
+    if (best >= 0) { cores.forEach((c, i) => { if (i === best || (sc[i] > 0.12 && inter(b.t, c) / T > 0.04)) own[i].push(b); }); continue; }
+    let bd = 1e9;
+    cores.forEach((c, i) => { const d = Math.hypot(Math.max(c.x0 - b.x1, b.x0 - c.x1, 0), Math.max(c.y0 - b.y1, b.y0 - c.y1, 0)); if (d < bd) { bd = d; best = i; } });
+    if (best >= 0) own[best].push(b);
   }
-  return rs.map((r) => ({ x: r.x0, y: r.y0, w: r.x1 - r.x0, h: r.y1 - r.y0 }));
+  return own;
 }
 
-// rects : cases dans l'ordre de lecture ; pg : analyse de la page ; W,H : écran ; T : taille de texte visée (px CSS), 0 = case entière
+// rects : cases dans l'ordre de lecture ; pg : analyse de la page ; W,H : place disponible ; T : taille de texte visée (px CSS), 0 = case entière.
+// Chaque étape : x,y,w,h = ce qui doit tenir à l'écran (case + bulles qui débordent) ; core / poly = la case ; holes = bulles à laisser visibles.
 export function planViews(rects, pg, W, H, T, rtl, zoomMax = ZOOM_MAX) {
-  const pad = Math.min(W, H) * 0.03, AW = W - 2 * pad, AH = H - 2 * pad;
-  const steps = [];
-  rects = absorbText(rects, pg);
-  rects.forEach((r, root) => {
-    const R = { x: r.x, y: r.y, w: r.w, h: r.h };
-    const single = () => steps.push({ ...R, R, root, part: 0, parts: 1 });
+  const pad = Math.min(W, H) * 0.02, AW = W - 2 * pad, AH = H - 2 * pad;
+  const steps = [], W0 = pg ? pg.W0 : 1e9, H0 = pg ? pg.H0 : 1e9;
+  const cores = rects.map((r) => ({ x0: r.x, y0: r.y, x1: r.x + r.w, y1: r.y + r.h }));
+  const own = pg ? assign(cores, pg) : cores.map(() => []);
+  const union = (c, bs) => { const u = { ...c }; for (const b of bs) { u.x0 = Math.min(u.x0, b.x0); u.y0 = Math.min(u.y0, b.y0); u.x1 = Math.max(u.x1, b.x1); u.y1 = Math.max(u.y1, b.y1); } return { x: Math.max(0, u.x0), y: Math.max(0, u.y0), w: Math.min(W0, u.x1) - Math.max(0, u.x0), h: Math.min(H0, u.y1) - Math.max(0, u.y0) }; };
+  rects.forEach((r0, root) => {
+    const core = cores[root], bs = own[root], r = union(core, bs), R = { x: r0.x, y: r0.y, w: r0.w, h: r0.h };
+    const base = { R, root, core, poly: r0.poly || null, asc: pg ? pg.sc : 1 };
+    const single = () => steps.push({ ...r, ...base, holes: bs, part: 0, parts: 1 });
     if (!T || !pg) return single();
     let cap = capIn(pg, r);
     if (cap === null && pg.fb && pg.glyphs < 12) cap = pg.fb;           // aucun texte mesuré sur la page : repli (voir le lecteur)
@@ -443,7 +433,18 @@ export function planViews(rects, pg, W, H, T, rtl, zoomMax = ZOOM_MAX) {
       s *= 0.82;                                                         // jamais des dizaines de parties : on accepte un texte un peu plus petit
     }
     if (res.length < 2) return single();
-    res.forEach((o, i) => steps.push({ ...o, R, root, part: i, parts: res.length }));
+    // chaque bulle est entière dans la partie qui contient son milieu
+    const mine = res.map(() => []);
+    for (const b of bs) {
+      const cx = (b.t.x0 + b.t.x1) / 2, cy = (b.t.y0 + b.t.y1) / 2;
+      let j = res.findIndex((o) => cx >= o.x && cx <= o.x + o.w && cy >= o.y && cy <= o.y + o.h);
+      if (j < 0) { let bd = 1e9; res.forEach((o, i) => { const d = Math.hypot(Math.max(o.x - cx, cx - o.x - o.w, 0), Math.max(o.y - cy, cy - o.y - o.h, 0)); if (d < bd) { bd = d; j = i; } }); }
+      mine[j].push(b);
+    }
+    res.forEach((o, i) => {
+      const u = union({ x0: o.x, y0: o.y, x1: o.x + o.w, y1: o.y + o.h }, mine[i]);
+      steps.push({ ...u, ...base, win: { x0: o.x, y0: o.y, x1: o.x + o.w, y1: o.y + o.h }, holes: mine[i], part: i, parts: res.length });
+    });
   });
   return steps;
 }

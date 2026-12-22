@@ -1,9 +1,8 @@
 // Bibliothèque : étagères, galerie, tableau — papier, mixte ou numérique (Komga)
 import { $, $$, S, api, esc, eur, toast, sheet, closeSheet, ic, cat, condShort, condClass, condLabel, coverSrc, statusLabel, complLabel,
-  shapeFor, imgOr, allConds, debounce, trioHTML, view } from "./core.js";
+  shapeFor, imgOr, allConds, debounce, trioHTML, view, popover } from "./core.js";
 import { caseOf, volLabel } from "./core.js";
 import { fixSheet } from "./item.js";
-import { renderKomgaHome } from "./reading.js";
 import { spineHTML, tintSpines } from "./spines.js";
 
 const store = {
@@ -11,7 +10,7 @@ const store = {
   set(k, v) { try { localStorage.setItem("cm." + k, JSON.stringify(v)); } catch (e) {} },
 };
 export const L = {
-  side: store.get("side", "lecture"), mode: store.get("mode", "shelves"), source: store.get("source", "papier"), q: "", category: "", status: "active", condition: "", location: "",
+  side: store.get("side2", "tout"), mode: store.get("mode", "shelves"), source: store.get("source", "papier") === "mix" ? "mix" : "papier", q: "", category: "", status: "active", condition: "", location: "",
   sort: store.get("sort", "title"), showFilters: false, data: null, items: null, sel: new Set(),
   cols: store.get("cols", ["cover", "title", "category", "subtitle", "volume", "condition", "quantity", "location", "status", "purchase_price", "estimated_value", "gain"]),
   tsort: store.get("tsort", { key: "title", asc: true }),
@@ -26,39 +25,41 @@ const norm = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toL
 // ------------------------------------------------------------ vue principale
 export async function viewLibrary() {
   const v = view();
+  const nf = () => [L.status !== "active", L.condition, L.location].filter(Boolean).length;
   v.innerHTML = `
-    <div class="seg full side-seg" id="side" style="margin-bottom:16px">${[["lecture", "📚 Lecture"], ["video", "🎬 Vidéos"], ["objets", "🧸 Objets & collections"], ["tout", "Tout"]].map(([k, l]) => `<button data-v="${k}" class="${L.side === k ? "on" : ""}">${l}</button>`).join("")}</div>
-    <div class="page-head"><div><h1>${L.side === "objets" ? "Objets & collections" : L.side === "tout" ? "Toute ma collection" : "Livres, mangas & magazines"}</h1><div class="sub" id="lib-sub">&nbsp;</div></div>
-      <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">${L.side === "lecture" ? `<button class="btn sm" id="b-group" title="Rattacher des livres à une série">📚 Regrouper</button><a class="btn sm" href="#/qualite" title="Contrôler et valider les fiches">✔ Qualité</a>` : ""}<div class="seg ${L.side === "objets" ? "hidden" : ""}" id="src">${[["papier", "Papier"], ["mix", "Mixte"], ["komga", "Numérique"]].map(([k, l]) => `<button data-v="${k}" class="${L.source === k ? "on" : ""}">${l}</button>`).join("")}</div></div></div>
+    <div class="page-head"><div><h1>Collection</h1><div class="sub" id="lib-sub">&nbsp;</div></div>
+      <div class="ph-act"><button class="btn" data-a="add">${ic("plus")} Ajouter</button><button class="btn sq" id="b-more" aria-label="Autres actions" title="Autres actions">${ic("more")}</button></div></div>
     <div class="toolbar">
-      <div class="search">${ic("search")}<input class="input" id="lq" type="search" placeholder="Titre, auteur, série, code, rangement…" value="${esc(L.q)}"></div>
-      <div class="seg icons ${L.source === "komga" ? "hidden" : ""}" id="mode">
-        <button data-v="shelves" class="${L.mode === "shelves" ? "on" : ""}" title="Étagères">${ic("shelves")}<span class="lb">Étagères</span></button>
-        <button data-v="spines" class="${L.mode === "spines" ? "on" : ""}" title="Tranches">${ic("spines")}<span class="lb">Tranches</span></button>
-        <button data-v="gallery" class="${L.mode === "gallery" ? "on" : ""}" title="Galerie">${ic("grid")}<span class="lb">Galerie</span></button>
-        <button data-v="table" class="${L.mode === "table" ? "on" : ""}" title="Tableau">${ic("table")}<span class="lb">Tableau</span></button></div>
-      <button class="ibtn ${L.showFilters ? "on" : ""} ${L.source === "komga" ? "hidden" : ""}" id="tglf" title="Filtres">${ic("filter", 'style="width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.9"')}</button>
-    </div>
-    <div class="filters ${L.showFilters && L.source !== "komga" ? "" : "hidden"}" id="filters">
-      <select class="input" id="f-status"><option value="active">Possédés + en vente</option>${S.meta.statuses.map((s) => `<option value="${s.id}" ${L.status === s.id ? "selected" : ""}>${esc(s.label)}</option>`).join("")}<option value="" ${L.status === "" ? "selected" : ""}>Tout</option></select>
-      <select class="input" id="f-cond"><option value="">Tous les états</option>${allConds().map((c) => `<option value="${c.id}" ${L.condition === c.id ? "selected" : ""}>${esc(c.label)}</option>`).join("")}</select>
-      <select class="input" id="f-loc"><option value="">Tous les rangements</option></select>
-      <select class="input" id="f-sort">${[["title", "Titre A→Z"], ["author", "Auteur A→Z"], ["value", "Valeur ↓"], ["recent", "Ajouts récents"], ["count", "Nb de tomes / exemplaires ↓"], ["complete", "Séries les plus complètes"], ["incomplete", "Séries à compléter"]].map(([k, l]) => `<option value="${k}" ${L.sort === k ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <div class="seg" id="scope">${[["tout", "Tout"], ["lecture", "Livres"], ["objets", "Objets"]].map(([k, l]) => `<button data-v="${k}" class="${L.side === k ? "on" : ""}">${l}</button>`).join("")}</div>
+      <div class="search">${ic("search")}<input class="input" id="lq" type="search" placeholder="Titre, auteur, code, rangement…" value="${esc(L.q)}" aria-label="Filtrer la collection"></div>
+      <div class="seg icons" id="mode">
+        ${[["shelves", "shelves", "Étagères"], ["spines", "spines", "Tranches"], ["gallery", "grid", "Galerie"], ["table", "table", "Tableau"]].map(([k, i, l]) => `<button data-v="${k}" class="${L.mode === k ? "on" : ""}" title="${l}" aria-label="${l}">${ic(i)}<span class="lb">${l}</span></button>`).join("")}</div>
+      <select class="input" id="f-sort" aria-label="Trier" title="Trier">${[["title", "Titre A à Z"], ["author", "Auteur A à Z"], ["recent", "Ajouts récents"], ["value", "Plus grande valeur"], ["count", "Plus d'exemplaires"], ["complete", "Séries les plus complètes"], ["incomplete", "Séries à compléter"]].map(([k, l]) => `<option value="${k}" ${L.sort === k ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <button class="btn ${L.showFilters || nf() ? "on" : ""}" id="tglf">${ic("filter")}<span>Filtres</span><b id="nf">${nf() || ""}</b></button>
+      ${S.meta.komga ? `<button class="btn ${L.source === "mix" ? "on" : ""}" id="mix" title="Montrer aussi les séries que tu n'as qu'en numérique sur Komga" aria-pressed="${L.source === "mix"}">${ic("server")}<span>Komga</span></button>` : ""}
     </div>
     <div class="chips" id="cats"></div>
+    <div class="filters ${L.showFilters ? "" : "hidden"}" id="filters">
+      <select class="input" id="f-status" aria-label="Statut"><option value="active">Possédés et en vente</option>${S.meta.statuses.map((s) => `<option value="${s.id}" ${L.status === s.id ? "selected" : ""}>${esc(s.label)}</option>`).join("")}<option value="" ${L.status === "" ? "selected" : ""}>Tous les statuts</option></select>
+      <select class="input" id="f-cond" aria-label="État"><option value="">Tous les états</option>${allConds().map((c) => `<option value="${c.id}" ${L.condition === c.id ? "selected" : ""}>${esc(c.label)}</option>`).join("")}</select>
+      <select class="input" id="f-loc" aria-label="Rangement"><option value="">Tous les rangements</option></select>
+      <button class="btn ghost" id="f-clr">Effacer les filtres</button>
+    </div>
     <div id="lib-body"><div class="spinner"></div></div>`;
 
-  $("#side").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; if (b.dataset.v === "video") { location.hash = "#/video"; return; } L.side = b.dataset.v; store.set("side", L.side); L.category = "";
-    if (L.side === "objets" && L.source === "komga") L.source = "papier";
-    viewLibrary(); };
-  const bg = $("#b-group"); if (bg) bg.onclick = () => groupSheet(() => { invalidateLibrary(); viewLibrary(); });
-  $("#src").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; L.source = b.dataset.v; store.set("source", L.source); L.data = null; viewLibrary(); };
+  $("#scope").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; L.side = b.dataset.v; store.set("side2", L.side); L.category = ""; $$("#scope button").forEach((x) => x.classList.toggle("on", x === b)); draw(); };
+  $("#b-more").onclick = (e) => popover(e.currentTarget, [
+    { icon: "series", label: "Regrouper des livres en série", on: () => groupSheet(() => { invalidateLibrary(); viewLibrary(); }) },
+    { icon: "check", label: "Contrôler les fiches", href: "#/qualite" }, { icon: "download", label: "Exporter en Excel (CSV)", href: "/api/export.csv" }]);
+  const mx = $("#mix"); if (mx) mx.onclick = () => { L.source = L.source === "mix" ? "papier" : "mix"; store.set("source", L.source); mx.classList.toggle("on", L.source === "mix"); L.data = null; load(); };
+  const cnt = () => { $("#nf").textContent = nf() || ""; $("#tglf").classList.toggle("on", !!nf() || L.showFilters); };
+  $("#f-clr").onclick = () => { L.status = "active"; L.condition = L.location = ""; L.items = L.data = null; viewLibrary(); };
   $("#mode").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; L.mode = b.dataset.v; store.set("mode", L.mode); $$("#mode button").forEach((x) => x.classList.toggle("on", x === b)); draw(); };
-  $("#tglf").onclick = () => { L.showFilters = !L.showFilters; $("#filters").classList.toggle("hidden"); $("#tglf").classList.toggle("on"); };
+  $("#tglf").onclick = () => { L.showFilters = !L.showFilters; $("#filters").classList.toggle("hidden"); cnt(); };
   $("#lq").oninput = debounce((e) => { L.q = e.target.value.trim(); draw(); }, 180);
-  $("#f-status").onchange = (e) => { L.status = e.target.value; L.items = null; L.data = null; load(); };
-  $("#f-cond").onchange = (e) => { L.condition = e.target.value; draw(); };
-  $("#f-loc").onchange = (e) => { L.location = e.target.value; draw(); };
+  $("#f-status").onchange = (e) => { L.status = e.target.value; L.items = null; L.data = null; cnt(); load(); };
+  $("#f-cond").onchange = (e) => { L.condition = e.target.value; cnt(); draw(); };
+  $("#f-loc").onchange = (e) => { L.location = e.target.value; cnt(); draw(); };
   $("#f-sort").onchange = (e) => { L.sort = e.target.value; store.set("sort", L.sort); draw(); };
   api("/api/locations").then((locs) => { const s = $("#f-loc"); if (s) s.insertAdjacentHTML("beforeend", locs.map((l) => `<option ${l === L.location ? "selected" : ""}>${esc(l)}</option>`).join("")); }).catch(() => {});
   await load();
@@ -66,11 +67,6 @@ export async function viewLibrary() {
 
 async function load() {
   const body = $("#lib-body");
-  if (L.source === "komga") {
-    $("#cats").innerHTML = "";
-    $("#lib-sub").textContent = "Ta bibliothèque Komga";
-    return renderKomgaHome(body, { search: L.q });
-  }
   try {
     const p = new URLSearchParams({ status: L.status, limit: 10000, sort: "title" });
     const [shelves, items] = await Promise.all([
@@ -81,7 +77,7 @@ async function load() {
     // les étagères ne montrent que possédés/en vente : pour les autres statuts on regroupe nous-mêmes
     if (L.status !== "active") L.data = { ...shelves, shelves: groupItems(items) };
     draw();
-  } catch (e) { body.innerHTML = `<div class="empty"><div class="e">⚠️</div><h3>Erreur</h3>${esc(e.message)}</div>`; }
+  } catch (e) { body.innerHTML = `<div class="empty"><div class="e">${ic("warn")}</div><h3>Erreur</h3>${esc(e.message)}</div>`; }
 }
 
 function groupItems(items) {
@@ -138,31 +134,31 @@ function draw() {
   // compteurs par catégorie
   const counts = {};
   shelves.forEach((s) => (counts[s.id] = s.groups.reduce((n, g) => n + (g.qty || (g.digital_only ? 1 : 0)), 0)));
-  $("#cats").innerHTML = `<span class="chip ${!L.category ? "on" : ""}" data-v="">Tout</span>` + shelves.map((s) =>
-    `<span class="chip ${L.category === s.id ? "on" : ""}" data-v="${s.id}">${s.icon} ${esc(s.label)}<span class="n">${counts[s.id]}</span></span>`).join("");
-  $("#cats").onclick = (e) => { const ch = e.target.closest(".chip"); if (!ch) return; L.category = ch.dataset.v; draw(); };
+  $("#cats").innerHTML = shelves.map((s) => ({ ...s, ...cat(s.id) })).map((s) =>
+    `<button class="chip ${L.category === s.id ? "on" : ""}" data-v="${s.id}">${s.icon} ${esc(s.label)}<span class="n">${counts[s.id]}</span></button>`).join("");
+  $("#cats").onclick = (e) => { const ch = e.target.closest(".chip"); if (!ch) return; L.category = L.category === ch.dataset.v ? "" : ch.dataset.v; draw(); };
   const items = (L.items || []).filter((i) => inSide(i.category));
   const totV = items.reduce((v, i) => v + (i.estimated_value || 0) * (i.quantity || 1), 0);
   const totQ = items.reduce((n, i) => n + (i.quantity || 1), 0);
-  $("#lib-sub").innerHTML = `<b>${eur(totV, true)}</b> · ${totQ} objet${totQ > 1 ? "s" : ""}${L.data.komga?.ok ? ` · Komga relié` : ""}`;
+  $("#lib-sub").innerHTML = `${totQ} objet${totQ > 1 ? "s" : ""}, environ ${eur(totV, true)}`;
   const body = $("#lib-body");
   if (!items.length && !shelves.some((s) => s.groups.length)) {
-    body.innerHTML = `<div class="empty"><div class="e">🏛️</div><h3>Ta bibliothèque est vide</h3>Scanne un code-barres, cherche un titre ou ajoute une carte.<br><br><a class="btn primary" href="#/scan">${ic("scan", 'style="width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2"')} Scanner un objet</a></div>`;
+    body.innerHTML = `<div class="empty"><div class="e">${ic("library")}</div><h3>Ta bibliothèque est vide</h3>Scanne un code-barres, cherche un titre ou ajoute une carte.<br><br><a class="btn primary" href="#/scan">${ic("scan", 'style="width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2"')} Scanner un objet</a></div>`;
     return;
   }
   if (L.mode === "table") return drawTable(body);
   if (L.mode === "spines") return drawSpines(body);
   const visible = shelves.map((s) => ({ ...s, groups: sortGroups(s.groups.filter((g) => matchGroup(g, ibg))) })).filter((s) => s.groups.length);
-  if (!visible.length) { body.innerHTML = `<div class="empty"><div class="e">🔍</div><h3>Rien trouvé</h3>Essaie un autre mot ou retire des filtres.</div>`; return; }
+  if (!visible.length) { body.innerHTML = `<div class="empty"><div class="e">${ic("search")}</div><h3>Rien trouvé</h3>Essaie un autre mot ou retire des filtres.</div>`; return; }
   if (L.mode === "gallery") {
-    body.innerHTML = `<div class="gallery">${visible.map((s) => `<div class="gal-sec">${s.icon} ${esc(s.label)} <span>${s.groups.length}</span></div>${s.groups.map((g, i) => bookHTML(g, i)).join("")}`).join("")}</div>`;
+    body.innerHTML = `<div class="gallery">${visible.map((s) => `<div class="gal-sec">${cat(s.id).icon} ${esc(s.label)} <span>${s.groups.length}</span></div>${s.groups.map((g, i) => bookHTML(g, i)).join("")}`).join("")}</div>`;
   } else {
     // vraie bibliothèque : les livres remplissent plusieurs étagères au lieu d'une seule rangée qui déborde
-    const W = body.clientWidth || innerWidth - 32, bw = innerWidth >= 860 ? 130 : innerWidth < 520 ? 96 : 112, gap = innerWidth < 520 ? 14 : 18;
-    const per = Math.max(2, Math.floor((W - (innerWidth < 520 ? 24 : 40) + gap) / (bw + gap)));
+    const W = body.clientWidth || innerWidth - 32, bw = innerWidth >= 860 ? 138 : innerWidth < 520 ? 98 : 116, gap = innerWidth < 520 ? 16 : 26;
+    const per = Math.max(2, Math.floor((W - (innerWidth < 520 ? 20 : 48) + gap) / (bw + gap)));
     const rows = (arr) => { const out = []; for (let i = 0; i < arr.length; i += per) out.push(arr.slice(i, i + per)); return out; };
-    body.innerHTML = visible.map((s) => `<section class="shelf"><div class="shelf-head"><h2><span class="ic">${s.icon}</span>${esc(s.label)}</h2>
-      <span class="meta">${s.groups.length} · ${eur(s.groups.reduce((v, g) => v + (g.value || 0), 0), true)}</span></div>
+    body.innerHTML = visible.map((s) => `<section class="shelf"><div class="shelf-head"><h2>${esc(s.label)}</h2>
+      <span class="meta">${s.groups.length > 1 ? `${s.groups.length} titres` : "1 titre"}, ${eur(s.groups.reduce((v, g) => v + (g.value || 0), 0), true)}</span></div>
       ${rows(s.groups).map((r, ri) => `<div class="shelf-row wrap">${r.map((g, i) => bookHTML(g, ri * per + i)).join("")}</div><div class="wood"></div>`).join("")}</section>`).join("");
     clearTimeout(draw.rz);
     if (!draw.rzOn) { draw.rzOn = true; addEventListener("resize", () => { clearTimeout(draw.rz); draw.rz = setTimeout(() => { if ($(".shelf-row.wrap")) draw(); }, 300); }); }
@@ -173,21 +169,19 @@ function draw() {
 
 export function bookHTML(g, i = 0) {
   const series = BOOKISH.includes(g.category) && (g.count > 1 || g.komga || g.digital_only);
-  const tags = [];
-  if (series && g.count > 1 && !g.digital_only) tags.push(`<span class="tag serie">📚 SÉRIE</span>`);
-  if (g.digital_only) tags.push(`<span class="tag digital">💾 ${g.komga.books}</span>`);
   const chap = g.komga && g.komga.books > 150;   // Komga en chapitres (scans) : pas comparable aux tomes
-  if (g.digital_only) {}
-  else if (series) tags.push(`<span class="tag paper">📖 ${g.count}${g.total ? `/${g.total}` : g.komga && !chap ? `/${Math.max(g.komga.books, g.count)}` : ""}</span>`);
-  else if (g.qty > 1) tags.push(`<span class="tag paper">×${g.qty}</span>`);
-  if (!g.digital_only && g.missing && !chap) tags.push(`<span class="tag miss" title="${g.missing} tome${g.missing > 1 ? "s" : ""} manquant${g.missing > 1 ? "s" : ""}">⚠ ${g.missing} manq.</span>`);
-  if (g.komga && !g.digital_only) tags.push(`<span class="tag digital">💾 ${g.komga.books}${chap ? " ch." : ""}</span>`);
-  const sub = g.digital_only ? "Numérique" : series ? (g.volumes?.length ? `T.${g.volumes[0]}${g.volumes.length > 1 ? ` → ${g.volumes[g.volumes.length - 1]}` : ""}` : g.subtitle) : (g.subtitle || "");
+  const tot = g.total || (g.missing && !chap ? g.count + g.missing : 0), miss = !g.digital_only && !chap ? g.missing || 0 : 0;
+  const tags = [];
+  if (g.digital_only) tags.push(`<span class="tag digital" title="Uniquement sur Komga">${ic("server")}${g.komga.books}</span>`);
+  else if (series) tags.push(`<span class="tag serie" title="Série : ${g.count} tome${g.count > 1 ? "s" : ""}">${ic("series")}${g.count}</span>`);
+  else if (g.qty > 1) tags.push(`<span class="tag" title="${g.qty} exemplaires">×${g.qty}</span>`);
+  if (g.komga && !g.digital_only) tags.push(`<span class="tag digital" title="Aussi sur Komga : ${g.komga.books} ${chap ? "chapitres" : "tomes"}">${ic("server")}</span>`);
+  const sub = g.digital_only ? "Numérique" : miss ? `<em class="miss">${miss} manquant${miss > 1 ? "s" : ""}</em>` : series && tot && g.count >= tot ? `<em class="full">Complète</em>` : series ? (g.count > 1 ? `${g.count} tomes` : g.volumes?.length ? `Tome ${esc(g.volumes[0])}` : esc(g.subtitle || "")) : esc(g.subtitle || "");
   const prog = g.komga && g.komga.books ? (g.komga.read / g.komga.books) * 100 : 0;
-  return `<div class="book ${shapeFor(g.category)}" data-key="${esc(g.key)}" data-cat="${g.category}" style="--i:${Math.min(i, 40)};animation:rise .4s var(--ease) ${Math.min(i, 14) * 30}ms both">
+  return `<div class="book ${shapeFor(g.category)}" tabindex="0" role="button" aria-label="${esc(g.title)}" data-key="${esc(g.key)}" data-cat="${g.category}">
     ${series && g.count > 1 ? `<div class="stack b"></div><div class="stack a"></div>` : ""}
-    <div class="bc ${g.missing && !chap && !g.digital_only ? "has-miss" : ""} ${g.category === "film" ? caseOf(g.platform)?.cls || "" : ""}" data-label="${g.category === "film" ? esc(caseOf(g.platform)?.label || "") : ""}">${imgOr(g.cover, g.title, "", series ? "" : g.subtitle || "")}${tags.length ? `<div class="tags">${tags.join("")}</div>` : ""}${prog ? `<div class="pg"><i style="width:${prog}%"></i></div>` : ""}</div>
-    <div class="cap">${esc(g.title)}<span>${esc(sub) || "&nbsp;"}</span></div></div>`;
+    <div class="bc ${g.category === "film" ? caseOf(g.platform)?.cls || "" : ""}" data-label="${g.category === "film" ? esc(caseOf(g.platform)?.label || "") : ""}">${imgOr(g.cover, g.title, "", series ? "" : g.subtitle || "")}${tags.length ? `<div class="tags">${tags.join("")}</div>` : ""}${prog ? `<div class="pg"><i style="width:${prog}%"></i></div>` : ""}</div>
+    <div class="cap"><b>${esc(g.title)}</b><span>${sub || "&nbsp;"}</span>${series && tot > 1 && !g.digital_only ? `<i class="cbar"><u style="width:${Math.min(100, (g.count / tot) * 100)}%"></u></i>` : ""}</div></div>`;
 }
 
 // ------------------------------------------------------------ « prendre un livre » sur l'étagère
@@ -259,11 +253,11 @@ export async function pickBook(bookEl, g, opt = {}) {
       const readN = d.tomes.filter((t) => t.komga?.completed).length;
       const next = d.tomes.find((t) => t.komga && !t.komga.completed && t.komga.page > 0) || d.tomes.find((t) => t.komga && !t.komga.completed);
       info.innerHTML = `<h2>${esc(d.title)}</h2><div class="by">${esc([d.authors, d.publisher].filter(Boolean).join(" · ")) || cat(g.category).label}</div>
-        <div class="badges"><span class="pill2 paper">📖 ${d.physical_count} en papier</span>${d.komga ? `<span class="pill2 digital">💾 ${d.komga_count} sur Komga</span><span class="pill2 done">✓ lu ${readN}/${d.komga_count}</span>` : ""}
+        <div class="badges"><span class="pill2 paper">${ic("read")} ${d.physical_count} en papier</span>${d.komga ? `<span class="pill2 digital">${ic("server")} ${d.komga_count} sur Komga</span><span class="pill2 done">✓ lu ${readN}/${d.komga_count}</span>` : ""}
         ${d.missing_physical.length ? `<span class="pill2">${d.missing_physical.length} manquant${d.missing_physical.length > 1 ? "s" : ""}</span>` : ""}</div>
         ${d.value ? `<div class="vbox"><div><small>Valeur</small><span class="val">${eur(d.value)}</span></div><div><small>Tomes</small><span class="val">${d.physical_count}</span></div><div><small>Moy./tome</small><span class="val">${eur(d.value / Math.max(1, d.physical_count))}</span></div></div>` : ""}
         ${d.summary ? `<p class="resume">${esc(d.summary)}</p>` : ""}
-        <div class="btns">${next ? `<button class="btn sky" id="p-read">▶ ${next.komga.page ? "Reprendre" : "Lire"} T.${esc(next.number)}</button>` : ""}<button class="btn primary" id="p-open">Voir la série</button></div>`;
+        <div class="btns">${next ? `<button class="btn sky" id="p-read">${ic("play")} ${next.komga.page ? "Reprendre" : "Lire"} T.${esc(next.number)}</button>` : ""}<button class="btn ${next ? "" : "primary"}" id="p-open">Voir la série</button></div>`;
       $("#p-open", info).onclick = () => go(g.digital_only ? `#/kserie/${g.komga.id}` : `#/serie/${g.category}/${encodeURIComponent(g.key)}`);
       const pr = $("#p-read", info); if (pr) pr.onclick = () => go(`#/lire/${next.komga.id}`);
     } else {
@@ -273,12 +267,12 @@ export async function pickBook(bookEl, g, opt = {}) {
       const meta = fields.map((f) => { const v = f.key.startsWith("x.") ? x[f.key.slice(2)] : it[f.key]; return v ? `${esc(f.label)} : <b style="color:var(--text)">${esc(v)}</b>` : ""; }).filter(Boolean).join(" · ");
       info.innerHTML = `<h2>${esc(it.title)}${volLabel(it.title, it.volume) ? ` <span class="muted">${esc(volLabel(it.title, it.volume))}</span>` : ""}</h2><div class="by">${meta || esc(cat(it.category).label)}</div>
         <div class="badges">${it.condition ? `<span class="badge ${condClass(it.condition)}">${esc(condLabel(it.condition))}</span>` : ""}${it.completeness ? `<span class="badge">${esc(complLabel(it.completeness))}</span>` : ""}
-        ${it.quantity > 1 ? `<span class="badge">×${it.quantity}</span>` : ""}${it.location ? `<span class="badge">📍 ${esc(it.location)}</span>` : ""}${it.status !== "owned" ? `<span class="badge sky">${esc(statusLabel(it.status))}</span>` : ""}</div>
+        ${it.quantity > 1 ? `<span class="badge">×${it.quantity}</span>` : ""}${it.location ? `<span class="badge">${ic("pin")} ${esc(it.location)}</span>` : ""}${it.status !== "owned" ? `<span class="badge sky">${esc(statusLabel(it.status))}</span>` : ""}</div>
         <div class="value-card" style="margin-bottom:14px"><div class="lbl">Valeur estimée</div><div class="big">${eur(it.estimated_value)}</div>
           ${it.purchase_price != null && it.estimated_value != null ? `<div class="line ${it.estimated_value >= it.purchase_price ? "pos" : "neg"}">${it.estimated_value >= it.purchase_price ? "▲ +" : "▼ "}${eur((it.estimated_value - it.purchase_price) * it.quantity)} vs achat</div>` : ""}
           ${it.estimated_value ? trioHTML(it.estimated_value) : ""}</div>
         ${x.summary ? `<p class="resume">${esc(x.summary)}</p>` : ""}
-        <div class="btns"><button class="btn primary" id="p-open">Ouvrir la fiche</button><button class="btn" id="p-fix">🔎 Corriger titre / image</button></div>`;
+        <div class="btns"><button class="btn primary" id="p-open">Ouvrir la fiche</button><button class="btn" id="p-fix">${ic("fix")} Corriger titre / image</button></div>`;
       $("#p-open", info).onclick = () => go(`#/item/${it.id}`);
       $("#p-fix", info).onclick = () => { closePick(); setTimeout(() => fixSheet(it, () => window.dispatchEvent(new Event("cm:changed"))), 350); };
     }
@@ -347,10 +341,10 @@ function drawTable(body) {
   body.innerHTML = `
     <div class="bulkbar ${selN ? "" : "hidden"}" id="bulk"><b>${selN} sélectionné${selN > 1 ? "s" : ""}</b>
       <select class="input" id="b-status" style="width:auto;padding:7px 30px 7px 10px"><option value="">Statut…</option>${S.meta.statuses.map((s) => `<option value="${s.id}">${esc(s.label)}</option>`).join("")}</select>
-      <button class="btn sm" id="b-loc">📍 Rangement</button><button class="btn sm" id="b-ref">↻ Prix</button><button class="btn sm" id="b-enr">✨ Infos & images</button>
-      <button class="btn sm" id="b-csv">⬇ CSV</button><button class="btn sm danger" id="b-del">Supprimer</button><button class="btn sm ghost" id="b-none">✕</button></div>
+      <button class="btn sm" id="b-loc">${ic("pin")} Rangement</button><button class="btn sm" id="b-ref">${ic("refresh")} Prix</button><button class="btn sm" id="b-enr">${ic("star")} Infos & images</button>
+      <button class="btn sm" id="b-csv">${ic("download")} CSV</button><button class="btn sm danger" id="b-del">Supprimer</button><button class="btn sm ghost" id="b-none">✕</button></div>
     <div class="row" style="margin-bottom:10px"><span class="muted grow" style="font-size:13px">${rows.length} ligne${rows.length > 1 ? "s" : ""}</span>
-      <button class="btn sm" id="t-cols">Colonnes</button><a class="btn sm" href="/api/export.csv">⬇ Tout exporter</a></div>
+      <button class="btn sm" id="t-cols">Colonnes</button><a class="btn sm" href="/api/export.csv">${ic("download")} Tout exporter</a></div>
     <div class="table-wrap"><table class="data"><thead><tr><th style="width:36px"><input type="checkbox" id="t-all" ${selN && selN === rows.length ? "checked" : ""}></th>
       ${cols.map((c) => `<th data-k="${c.k}" class="${c.num ? "num" : ""} ${L.tsort.key === c.k ? "sorted" + (L.tsort.asc ? " asc" : "") : ""}">${c.l}</th>`).join("")}</tr></thead>
       <tbody>${rows.slice(0, 1500).map((i) => `<tr data-id="${i.id}" class="${L.sel.has(i.id) ? "sel" : ""}"><td><input type="checkbox" ${L.sel.has(i.id) ? "checked" : ""}></td>${cols.map((c) => {
@@ -401,7 +395,7 @@ export function invalidateLibrary() { L.data = null; L.items = null; }
 // ------------------------------------------------------------ vue « tranches » : les livres rangés comme sur une vraie étagère
 function drawSpines(body) {
   const items = tableRows().filter((i) => i.status !== "wishlist");
-  if (!items.length) { body.innerHTML = `<div class="empty"><div class="e">🔍</div><h3>Rien trouvé</h3></div>`; return; }
+  if (!items.length) { body.innerHTML = `<div class="empty"><div class="e">${ic("search")}</div><h3>Rien trouvé</h3></div>`; return; }
   const key = (i) => `${norm(i.title).replace(/\b(tome|t|vol)\b\.?\s*\d+/g, "")}|${String(parseFloat(i.volume) || 0).padStart(5, "0")}`;
   const by = {};
   for (const it of items) (by[it.category] ||= []).push(it);
@@ -409,7 +403,7 @@ function drawSpines(body) {
   const scale = innerWidth >= 760 ? 1.25 : 1;
   body.innerHTML = cats.map((c) => {
     const list = by[c.id].sort((a, b) => (key(a) < key(b) ? -1 : 1));
-    return `<section class="shelf spines-shelf" data-cat="${c.id}"><div class="shelf-head"><h2><span class="ic">${c.icon}</span>${esc(c.label)}</h2><span class="meta">${list.length}</span></div>
+    return `<section class="shelf spines-shelf" data-cat="${c.id}"><div class="shelf-head"><h2>${esc(c.label)}</h2><span class="meta">${list.length}</span></div>
       <div class="spine-pack">${list.map((it) => spineHTML(it, scale)).join("")}</div></section>`;
   }).join("");
   // on range les tranches en rangées de la largeur de l'étagère, chacune posée sur sa planche
@@ -437,20 +431,20 @@ function drawSpines(body) {
 
 
 async function groupSheet(onDone) {
-  const sh = sheet(`<h2 style="margin-top:0">📚 Regrouper en série</h2><div class="qa-load"><div class="spinner"></div></div>`);
+  const sh = sheet(`<h2 style="margin-top:0">${ic("series")} Regrouper en série</h2><div class="qa-load"><div class="spinner"></div></div>`);
   let d;
   try { d = await api("/api/series/loose"); } catch (e) { sh.innerHTML += `<p class="muted">Erreur : ${esc(e.message)}</p>`; return; }
   const draw = (q = "") => d.loose.filter((b) => !q || (b.title + " " + b.subtitle).toLowerCase().includes(q.toLowerCase()))
     .map((b) => `<label class="grp-row"><input type="checkbox" value="${b.id}"><span class="grp-t">${esc(b.title)}</span><small class="muted">${esc(b.subtitle)}</small></label>`).join("") || `<p class="muted">Aucun livre isolé.</p>`;
-  sh.innerHTML = `<div class="grip"></div><h2 style="margin-top:0">📚 Regrouper en série</h2>
+  sh.innerHTML = `<div class="grip"></div><h2 style="margin-top:0">${ic("series")} Regrouper en série</h2>
     <p class="muted" style="margin:0 0 10px">Coche les livres isolés de la même série (ou collection), donne-lui un nom, puis valide. ${d.loose.length} livre${d.loose.length > 1 ? "s" : ""} sans série.</p>
     <input class="in" id="g-q" placeholder="Filtrer (ex. musée, sportif…)" style="width:100%;margin-bottom:8px">
     <div id="g-list" style="max-height:42vh;overflow:auto;display:grid;gap:4px">${draw()}</div>
     <input class="in" id="g-name" list="g-ds" placeholder="Nom de la série (ex. Esprit sportif)" style="width:100%;margin:12px 0 8px"><datalist id="g-ds">${d.series.map((s) => `<option value="${esc(s)}">`).join("")}</datalist>
-    <div class="btns"><button class="btn" id="g-x">Fermer</button><button class="btn primary" id="g-ok">📚 Regrouper la sélection</button></div>
-    <h3 style="margin:18px 0 6px">➕ Créer une série qui existe</h3>
+    <div class="btns"><button class="btn" id="g-x">Fermer</button><button class="btn primary" id="g-ok">${ic("series")} Regrouper la sélection</button></div>
+    <h3 style="margin:18px 0 6px">${ic("plus")} Créer une série qui existe</h3>
     <p class="muted" style="margin:0 0 8px">Tape le nom d'une série (T'choupi, P'tit Loup, Trotro…) : je cherche tous ses livres, tu choisis ceux que tu as, le reste va dans tes envies.</p>
-    <div class="row" style="gap:8px"><input class="in" id="c-name" placeholder="Nom de la série" style="flex:1"><button class="btn" id="c-go">🔎 Chercher</button></div><div id="c-res"></div>`;
+    <div class="row" style="gap:8px"><input class="in" id="c-name" placeholder="Nom de la série" style="flex:1"><button class="btn" id="c-go">${ic("fix")} Chercher</button></div><div id="c-res"></div>`;
   const sel = new Set();
   const bind = () => $$("#g-list input", sh).forEach((i) => { i.checked = sel.has(i.value); i.onchange = () => (i.checked ? sel.add(i.value) : sel.delete(i.value)); });
   bind();

@@ -1,5 +1,5 @@
 // CollecMaison — point d'entrée et navigation
-import { $, $$, S, api, closeSheet, ic, view, esc, openPhoneSheet, countUp } from "./core.js";
+import { $, $$, S, api, closeSheet, sheet, ic, view, esc, openPhoneSheet, countUp, dressMeta, toast } from "./core.js";
 import { viewLibrary, invalidateLibrary, closePick } from "./library.js";
 import { viewItem, openItemSheet } from "./item.js";
 import { viewScan, stopCamera } from "./scan.js";
@@ -8,45 +8,61 @@ import { viewReader, leaveReader } from "./reader.js";
 import { viewStats, viewWishlist, viewSettings, viewHistory } from "./pages.js";
 import { viewVideo } from "./video.js";
 import { viewQuality } from "./quality.js";
+import { viewHome } from "./home.js";
+import { openPalette, closePalette, paletteOpen } from "./palette.js";
 
-const NAV = [["biblio", "library", "Bibliothèque"], ["lecture", "read", "Lecture"], ["video", "film", "Vidéos"], ["scan", "scan", "Scanner"], ["envies", "star", "Envies"], ["stats", "chart", "Valeur"]];
+// [clé, icône, nom, adresse] ; sur téléphone la barre du bas montre les 4 premières + Scanner, le reste est dans Menu
+const NAV = [["accueil", "home", "Accueil", "#/"], ["biblio", "library", "Collection", "#/biblio"], ["lecture", "read", "Lire", "#/lecture"], ["video", "film", "Vidéos", "#/video"], ["envies", "star", "Envies", "#/envies"], ["stats", "chart", "Valeur", "#/stats"]];
+const TITLES = { accueil: "Accueil", biblio: "Collection", lecture: "Lire", video: "Vidéos", scan: "Scanner", envies: "Envies", stats: "Valeur", reglages: "Réglages", historique: "Historique", qualite: "Contrôle des fiches" };
+// couleur du mur derrière les étagères
+export const WALLS = [["vert", "Vert bibliothèque"], ["nuit", "Nuit"], ["encre", "Bleu encre"], ["prune", "Prune"]];
+export const wall = (v) => { if (v) { try { localStorage.setItem("cm.wall", v); } catch (e) {} document.documentElement.dataset.wall = v; const c = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim(); $('meta[name="theme-color"]').content = c; } return document.documentElement.dataset.wall || "vert"; };
+window.__wall = wall; window.__walls = WALLS;
+
+const add = () => openItemSheet({ category: "livre", condition: "bon" });
 
 function buildChrome() {
-  $(".nav").innerHTML = NAV.map(([k, i, l]) => k === "scan"
-    ? `<a href="#/scan" data-v="scan" class="scan"><span class="bubble">${ic(i)}</span><span class="lb">${l}</span></a>`
-    : `<a href="#/${k}" data-v="${k}">${ic(i)}<span class="lb">${l}</span></a>`).join("");
-  $("#btn-set").innerHTML = ic("gear", 'style="width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.7"');
-  $("#btn-add").innerHTML = ic("plus", 'style="width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:2"');
-  $("#btn-phone").innerHTML = ic("phone", 'style="width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.7"');
-  $("#btn-phone").onclick = openPhoneSheet;
-  // version de l'image Docker + date de construction, visibles en permanence
-  const vs = `v${S.meta.version_short || S.meta.version}`, vd = S.meta.build_date ? ` · ${S.meta.build_date}` : "";
-  const ver = vs + vd;
-  $(".brand").insertAdjacentHTML("beforeend", `<span class="ver" title="Version installée sur ton serveur : ${esc(ver)}">${esc(vs)}<span class="vd">${esc(vd)}</span></span>`);
-  document.title = `CollecMaison ${ver}`;
-  $("#btn-add").onclick = () => openItemSheet({ category: "livre", condition: "bon" });
+  const link = ([k, i, l, h]) => `<a href="${h}" data-v="${k}" title="${l}">${ic(i)}<span class="lb">${l}</span></a>`;
+  const ver = `v${S.meta.version_short || S.meta.version}`, full = `${ver}${S.meta.build_date ? ` du ${S.meta.build_date}` : ""}`;
+  $("#side").innerHTML = `<a class="brand" href="#/"><img src="/static/icon-192.png" alt=""><span>CollecMaison</span></a>
+    <button class="s-find" data-a="find" title="Rechercher partout">${ic("search")}<span class="lb">Rechercher</span><kbd>${/Mac/.test(navigator.platform) ? "⌘" : "Ctrl"} K</kbd></button>
+    <nav aria-label="Navigation">${NAV.map(link).join("")}</nav>
+    <div class="s-act"><a class="btn primary" href="#/scan" data-v="scan" title="Scanner">${ic("scan")}<span class="lb">Scanner</span></a><button class="btn" data-a="add" title="Ajouter à la main">${ic("plus")}<span class="lb">Ajouter</span></button></div>
+    <div class="s-foot"><button data-a="phone" title="Ouvrir sur le téléphone">${ic("phone")}<span class="lb">Sur le téléphone</span></button><a href="#/reglages" data-v="reglages" title="Réglages">${ic("gear")}<span class="lb">Réglages</span></a><span class="ver" title="Version installée : ${esc(full)}">${esc(ver)}</span></div>`;
+  $("#top").innerHTML = `<a class="brand" href="#/"><img src="/static/icon-192.png" alt=""><span>CollecMaison</span></a><button class="tbtn" data-a="find" aria-label="Rechercher">${ic("search")}</button><button class="tbtn" data-a="menu" aria-label="Menu">${ic("menu")}</button>`;
+  $("#tabs-bar").innerHTML = `${NAV.slice(0, 2).map(link).join("")}<a href="#/scan" data-v="scan" class="scan"><span>${ic("scan")}</span><span class="lb">Scanner</span></a>${NAV.slice(2, 4).map(link).join("")}`;
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest("[data-a]")?.dataset.a; if (!a) return;
+    if (a === "find") openPalette(); if (a === "add") { closeSheet(true); add(); } if (a === "phone") { closeSheet(true); openPhoneSheet(); } if (a === "menu") menu(full);
+  });
+  document.title = "CollecMaison";
+}
+function menu(full) {
+  const it = (h, i, l, s, a = "") => `<${h ? `a href="${h}"` : `button data-a="${a}"`} class="m-it">${ic(i)}<span><b>${l}</b><small>${s}</small></span></${h ? "a" : "button"}>`;
+  const sh = sheet(`<div class="m-list">${it("#/envies", "star", "Envies", "Ce que tu cherches")}${it("#/stats", "chart", "Valeur", "Estimation, plus-values, exports")}${it("", "plus", "Ajouter à la main", "Sans code-barres", "add")}${it("#/historique", "clock", "Historique des scans", "Tout ce que tu as vérifié")}${it("#/qualite", "check", "Contrôle des fiches", "Titres et jaquettes à valider")}${it("", "phone", "Ouvrir sur un téléphone", "QR code d'accès", "phone")}${it("#/reglages", "gear", "Réglages", S.update ? "Nouvelle version disponible" : full)}</div>`);
+  sh.onclick = (e) => { if (e.target.closest("a")) closeSheet(); };
 }
 
 async function route() {
   await routeInner();
-  // entrée de page douce + chiffres qui « montent »
-  const v = $("#view"); if (!v) return;
-  v.classList.remove("pg-in");
-  if (location.hash.startsWith("#/lire")) return;   // la liseuse est en plein écran : pas d'animation de page void v.offsetWidth; v.classList.add("pg-in");
+  const v = $("#view"); if (!v || location.hash.startsWith("#/lire")) return;
   setTimeout(() => countUp(v), 60);
 }
 async function routeInner() {
-  const [, v, a, b] = (location.hash || "#/biblio").split("/");
+  const [, v = "", a, b] = (location.hash || "#/").split("/");
   if (v !== "scan") await stopCamera();
   if (v !== "lire") { leaveReader(); document.body.classList.remove("reading"); }
-  closeSheet(true); closePick();
-  const tab = { item: "biblio", serie: "biblio", kserie: "lecture", lire: "lecture", historique: "scan" }[v] || v;
-  $$(".nav a").forEach((x) => x.classList.toggle("active", x.dataset.v === tab));
+  closeSheet(true); closePick(); closePalette();
+  const tab = { "": "accueil", item: "biblio", serie: "biblio", qualite: "biblio", kserie: "lecture", lire: "lecture", historique: "scan" }[v] || v;
+  $$("[data-v]", document.body).forEach((x) => { if (x.closest("#side, #tabs-bar")) { x.classList.toggle("active", x.dataset.v === tab); x.dataset.v === tab ? x.setAttribute("aria-current", "page") : x.removeAttribute("aria-current"); } });
+  document.title = `${TITLES[v || "accueil"] ? `${TITLES[v || "accueil"]} · ` : ""}CollecMaison`;
+  document.body.dataset.page = v || "accueil";
   scrollTo(0, 0);
   try {
+    if (!v || v === "accueil") return await viewHome();
     if (v === "scan") return await viewScan();
     if (v === "lecture") return await viewLecture();
-    if (v === "video") return await viewVideo();
+    if (v === "video") return await viewVideo(a ? decodeURIComponent(a) : "");
     if (v === "qualite") return await viewQuality();
     if (v === "lire" && a) return await viewReader(a);
     if (v === "envies") return await viewWishlist();
@@ -56,22 +72,26 @@ async function routeInner() {
     if (v === "item" && a) return await viewItem(a);
     if (v === "serie" && a) return await viewSerie("papier", a, b || "");
     if (v === "kserie" && a) return await viewSerie("komga", a);
+    if (v !== "biblio") { location.replace("#/"); return; }
     return await viewLibrary();
-  } catch (e) { view().innerHTML = `<div class="empty"><div class="e">⚠️</div><h3>Oups</h3>${esc(e.message)}</div>`; }
+  } catch (e) { view().innerHTML = `<div class="empty"><div class="e">${ic("warn")}</div><h3>Cette page n'a pas pu s'ouvrir</h3>${esc(e.message)}<br><br><button class="btn" onclick="location.reload()">Recharger</button></div>`; }
 }
 
 (async function init() {
-  S.meta = await api("/api/meta");
+  try { S.meta = dressMeta(await api("/api/meta")); }
+  catch (e) { view().innerHTML = `<div class="empty"><div class="e">${ic("server")}</div><h3>Le serveur ne répond pas</h3>Vérifie que CollecMaison est démarré dans CasaOS.<br><br><button class="btn primary" onclick="location.reload()">Réessayer</button></div>`; return; }
+  let w = "vert"; try { w = localStorage.getItem("cm.wall") || "vert"; } catch (e) {} wall(w);
   buildChrome();
   addEventListener("hashchange", route);
   addEventListener("cm:changed", invalidateLibrary);
+  addEventListener("keydown", (e) => {
+    const typing = e.target.closest && e.target.closest("input, textarea, select, [contenteditable]");
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); paletteOpen() ? closePalette() : openPalette(); }
+    else if (e.key === "/" && !typing && !document.body.classList.contains("reading")) { e.preventDefault(); openPalette(); }
+    else if (e.key === "Escape" && !document.body.classList.contains("reading")) closeSheet();
+  });
   route();
   // nouvelle version publiée sur GitHub mais pas encore installée sur le serveur ?
-  setTimeout(async () => {
-    try {
-      const u = await api("/api/update-check");
-      if (u.update) { S.update = u; $("#btn-set").insertAdjacentHTML("beforeend", '<span style="position:absolute;top:6px;right:6px;width:9px;height:9px;border-radius:50%;background:var(--red)"></span>'); $("#btn-set").style.position = "relative"; }
-    } catch (e) {}
-  }, 2500);
+  setTimeout(async () => { try { const u = await api("/api/update-check"); if (u.update) { S.update = u; document.body.classList.add("has-update"); } } catch (e) {} }, 2500);
   if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("/sw.js").catch(() => {});
 })();

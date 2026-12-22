@@ -6,20 +6,22 @@
 //    pour un manga (gauche à droite pour une BD) ; une grande case verticale passe avant les petites à côté.
 // Si la page ne s'y prête pas (illustration pleine page), on renvoie [] : la page est montrée entière.
 
+import { cutPage } from "./cuts.js";
+
 const cache = new Map();
 let HR = 0;                                         // hauteur de référence (px d'analyse) : une longue bande se règle sur une page normale
 
 export const hasPanels = (key, rtl) => cache.has(`${key}|${rtl ? 1 : 0}`);
 
-export function detectPanels(img, rtl, key) {
+export function detectPanels(img, rtl, key, pg = null) {
   const ck = `${key}|${rtl ? 1 : 0}`;
   if (key && cache.has(ck)) return cache.get(ck);
-  const out = run(img, rtl);
+  const out = run(img, rtl, pg);
   if (key) cache.set(ck, out);
   return out;
 }
 
-function run(img, rtl) {
+function run(img, rtl, pg) {
   const W0 = img.naturalWidth || img.width, H0 = img.naturalHeight || img.height;
   if (!W0 || !H0) return [];
   // résolution suffisante pour garder les traits fins des bordures de cases
@@ -58,6 +60,10 @@ function run(img, rtl) {
     if (i >= w) push(i - w); if (i < N - w) push(i + w);
   }
   let gutN = 0; for (let i = 0; i < N; i++) gutN += gut[i];
+  // 1re méthode : traits de coupe (gouttières de toute couleur, droites ou en biais, cases collées) ; elle donne aussi l'ordre de lecture
+  const cut = byCuts(img, W0, H0, rtl, pg);
+  if (cut) return cut;
+  // sinon : îlots séparés par le fond de page
   let boxes = framedCut(ink0, w, h, gut).map((b) => ({ ...b, x0: b.x0 - r, y0: b.y0 - r, x1: b.x1 + r, y1: b.y1 + r }));
   if (boxes.length < 2 && gutN > N * 0.03 && gutN < N * 0.85) boxes = islands(gut, w, h).flatMap((b) => refine(b, gut, w, h, 0));
   if (boxes.length < 2) boxes = xycut(gray, dark ? 10 : 245, w, h);
@@ -73,6 +79,45 @@ function run(img, rtl) {
     w: Math.min(W0, (b.x1 - b.x0 - 2 * r + 2 * w * pad) / sc), h: Math.min(H0, (b.y1 - b.y0 - 2 * r + 2 * HR * pad) / sc),
   }));
 }
+
+function byCuts(img, W0, H0, rtl, pg) {
+  const sc = Math.min(1, (W0 > H0 * 1.1 ? 860 : 520) / W0), w = Math.max(8, Math.round(W0 * sc)), h = Math.max(8, Math.round(H0 * sc));
+  const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+  const g = cv.getContext("2d", { willReadFrequently: true }); g.imageSmoothingQuality = "high"; g.drawImage(img, 0, 0, w, h);
+  let L;
+  try { L = cutPage(g.getImageData(0, 0, w, h).data, w, h, rtl, pg && pg.bmap ? pg : null); } catch (e) { return null; }
+  const ref = Math.min(h, 1.45 * w), P = [];
+  const W = (b) => b.x1 - b.x0, H = (b) => b.y1 - b.y0;
+  for (const b of L) if (b.ink + b.bub > 0.015 && W(b) * H(b) > w * ref * 0.0016) P.push(b);
+  // numéro de page, liseré, légende : rattachés à la case voisine s'ils la touchent, sinon ignorés quand ils sont minuscules
+  const tiny = (b) => W(b) < w * 0.09 || H(b) < ref * 0.05 || W(b) * H(b) < w * ref * 0.012;
+  for (let i = 0; i < P.length; i++) {
+    const a = P[i]; if (!tiny(a)) continue;
+    let best = -1, bd = ref * 0.03;
+    P.forEach((q, j) => { if (j === i) return; const dx = Math.max(q.x0 - a.x1, a.x0 - q.x1, 0), dy = Math.max(q.y0 - a.y1, a.y0 - q.y1, 0); const d = Math.hypot(dx, dy); if (d < bd && !tiny(q)) { bd = d; best = j; } });
+    const q = P[best];
+    if (q) { q.x0 = Math.min(q.x0, a.x0); q.y0 = Math.min(q.y0, a.y0); q.x1 = Math.max(q.x1, a.x1); q.y1 = Math.max(q.y1, a.y1); q.poly = null; }
+    if (q || W(a) * H(a) < w * ref * 0.006) { P.splice(i, 1); i--; }
+  }
+  // une « case » qui ne contient qu'une bulle est le haut (ou le bas) d'une case voisine sans bord : on la lui rend
+  for (let i = 0; i < P.length && P.length > 1; i++) {
+    const a = P[i]; if (a.bub < 0.18 || a.ink > 0.1 || a.ink > a.bub * 0.45) continue;
+    let best = -1, bd = ref * 0.08;
+    P.forEach((q, j) => { if (j === i) return; const ov = Math.min(a.x1, q.x1) - Math.max(a.x0, q.x0); if (ov < 0.5 * Math.min(W(a), W(q))) return; const d = q.y0 >= a.y0 ? Math.max(0, q.y0 - a.y1) : Math.max(0, a.y0 - q.y1) + ref * 0.02; if (d < bd) { bd = d; best = j; } });
+    if (best < 0) continue;
+    const q = P[best]; q.x0 = Math.min(q.x0, a.x0); q.y0 = Math.min(q.y0, a.y0); q.x1 = Math.max(q.x1, a.x1); q.y1 = Math.max(q.y1, a.y1); q.poly = null; q.bub = 0;
+    P.splice(i, 1); i--;
+  }
+  const max = Math.max(20, Math.round(20 * (H0 / (W0 * 1.5)))) * (W0 > H0 * 1.1 ? 2 : 1);
+  if (P.length < 2 || P.length > max) return null;
+  const m = 2;   // petite marge : le trait du cadre reste visible
+  return P.map((b) => {
+    const x = Math.max(0, (b.x0 - m) / sc), y = Math.max(0, (b.y0 - m) / sc);
+    const slant = b.poly && b.poly.length >= 3 && polyArea(b.poly) < W(b) * H(b) * 0.955;
+    return { x, y, w: Math.min(W0, (b.x1 + m) / sc) - x, h: Math.min(H0, (b.y1 + m) / sc) - y, poly: slant ? b.poly.map((p) => [p[0] / sc, p[1] / sc]) : null };
+  });
+}
+const polyArea = (P) => { let a = 0; for (let i = 0; i < P.length; i++) { const p = P[i], q = P[(i + 1) % P.length]; a += p[0] * q[1] - q[0] * p[1]; } return Math.abs(a) / 2; };
 
 // Filet de sécurité : un contenu notable que les cases trouvées ne recouvrent pas (une rangée de petites cases,
 // une légende, un titre) devient une case de plus : rien ne doit jamais être sauté à la lecture.

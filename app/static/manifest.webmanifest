@@ -4,8 +4,8 @@
   "description": "Ma collection et la valeur de mes objets",
   "start_url": "/#/collection",
   "display": "standalone",
-  "background_color": "#0e0c0a",
-  "theme_color": "#0e0c0a",
+  "background_color": "#101a17",
+  "theme_color": "#101a17",
   "lang": "fr",
   "icons": [
     {"src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png"},

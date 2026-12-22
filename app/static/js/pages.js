@@ -1,7 +1,8 @@
+import { ic } from "./core.js";
 import { renderResult } from "./scan.js";
 import { verdictHTML, sheet as openSheet, closeSheet as shut, debounce } from "./core.js";
 // Valeur & statistiques, envies, réglages
-import { $, $$, S, api, esc, eur, toast, cat, condLabel, coverSrc, chartSVG, view, phoneAccessHTML, bindCopy, volLabel } from "./core.js";
+import { $, $$, S, api, esc, eur, toast, cat, condLabel, coverSrc, chartSVG, view, phoneAccessHTML, bindCopy, volLabel, dressMeta } from "./core.js";
 import { bookHTML, pickBook, READING } from "./library.js";
 
 let poll;
@@ -19,18 +20,17 @@ export async function viewStats() {
       <div class="kpi"><div class="l">Plus-value latente</div><div class="v ${gain >= 0 ? "pos" : "neg"}">${gain >= 0 ? "+" : ""}${eur(gain, true)}</div></div>
       <div class="kpi"><div class="l">Ventes (${s.sold.n})</div><div class="v gold">${eur(s.sold.revenue, true)}</div></div>
       <div class="kpi"><div class="l">Bénéfice des ventes</div><div class="v ${s.sold.profit >= 0 ? "pos" : "neg"}">${eur(s.sold.profit, true)}</div></div>
-      <div class="kpi"><div class="l">📚 Lecture</div><div class="v gold">${eur(s.by_category.filter((c) => READING.includes(c.category)).reduce((v, c) => v + c.value, 0), true)}</div></div>
-      <div class="kpi"><div class="l">🧸 Objets</div><div class="v gold">${eur(s.by_category.filter((c) => !READING.includes(c.category)).reduce((v, c) => v + c.value, 0), true)}</div></div>
-      <div class="kpi"><div class="l">Envies (${s.wishlist.n})</div><div class="v">${eur(s.wishlist.v, true)}</div></div></div>
+      <div class="kpi"><div class="l">${ic("series")} Lecture</div><div class="v gold">${eur(s.by_category.filter((c) => READING.includes(c.category)).reduce((v, c) => v + c.value, 0), true)}</div></div>
+      <div class="kpi"><div class="l">${ic("c_jouet")} Objets</div><div class="v gold">${eur(s.by_category.filter((c) => !READING.includes(c.category)).reduce((v, c) => v + c.value, 0), true)}</div></div></div>
     <div class="panel"><h3>Par type d'objet</h3><div class="bars">${s.by_category.map((c, i) => `<div class="bar"><span>${cat(c.category).icon} ${esc(cat(c.category).label)}</span>
       <div class="track"><div class="fill" style="width:${(c.value / maxC) * 100}%;animation-delay:${i * 60}ms"></div></div><span class="val">${eur(c.value, true)}</span></div>`).join("") || `<div class="loading">Rien pour l'instant</div>`}</div></div>
     ${s.top.length ? `<div class="panel"><h3>Les plus précieux</h3><div class="list">${s.top.map((t) => `<a class="li" href="#/item/${t.id}">${coverSrc(t) ? `<img src="${esc(coverSrc(t))}" loading="lazy">` : `<div class="ph">${cat(t.category).icon}</div>`}
       <div class="tx"><b style="color:var(--text)">${esc(t.title)}</b><span>${esc(condLabel(t.condition))}${t.quantity > 1 ? ` · ×${t.quantity}` : ""}</span></div><span class="val">${eur(t.estimated_value)}</span></a>`).join("")}</div></div>` : ""}
-    <div class="panel"><div class="row"><h3 class="grow" style="margin:0">🕘 Historique des scans</h3><a class="btn sm" href="#/historique">Voir tout →</a></div></div>
+    <div class="panel"><div class="row"><h3 class="grow" style="margin:0">Historique des scans</h3><a class="btn sm" href="#/historique">Voir tout</a></div></div>
     <div class="panel"><h3>Mise à jour des prix</h3><p class="muted" style="margin-top:0;font-size:14px">${S.meta.auto_refresh_days ? `Automatique tous les ${S.meta.auto_refresh_days} jours.` : "Automatique désactivée."}</p>
-      <div class="row"><button class="btn" id="all">↻ Tout actualiser maintenant</button><span class="muted" id="rs"></span></div></div>
-    <div class="panel"><h3>Sauvegarde</h3><div class="btns"><a class="btn" href="/api/export.csv">⬇ Export Excel (CSV)</a><a class="btn" href="/api/backup.json">⬇ Sauvegarde complète</a>
-      <label class="btn">⬆ Restaurer<input type="file" accept=".json" hidden id="imp"></label></div></div>`;
+      <div class="row"><button class="btn" id="all">${ic("refresh")} Tout actualiser maintenant</button><span class="muted" id="rs"></span></div></div>
+    <div class="panel"><h3>Sauvegarde</h3><div class="btns"><a class="btn" href="/api/export.csv">${ic("download")} Export Excel (CSV)</a><a class="btn" href="/api/backup.json">${ic("download")} Sauvegarde complète</a>
+      <label class="btn">${ic("upload")} Restaurer<input type="file" accept=".json" hidden id="imp"></label></div></div>`;
   const status = async () => { const r = await api("/api/refresh-status"); const el = $("#rs"); if (el) el.textContent = r.running ? `${r.done}/${r.total}…` : r.total ? `Terminé (${r.done})` : ""; if (!r.running) { clearInterval(poll); poll = null; } };
   $("#all").onclick = async () => { await api("/api/refresh-all", { method: "POST" }); toast("Actualisation lancée"); clearInterval(poll); poll = setInterval(status, 2500); };
   status();
@@ -42,7 +42,7 @@ export async function viewWishlist() {
   v.innerHTML = `<div class="page-head"><div><h1>Envies</h1><div class="sub" id="ws">&nbsp;</div></div><a class="btn sm" href="#/scan">＋ Ajouter</a></div><div id="wb"><div class="spinner"></div></div>`;
   const r = await api("/api/items?status=wishlist&limit=2000&sort=title");
   $("#ws").innerHTML = `${r.total} objet${r.total > 1 ? "s" : ""} recherché${r.total > 1 ? "s" : ""}${r.value ? ` · budget estimé <b>${eur(r.value, true)}</b>` : ""}`;
-  if (!r.total) { $("#wb").innerHTML = `<div class="empty"><div class="e">✨</div><h3>Aucune envie pour l'instant</h3>Scanne un objet, ou ouvre une série et choisis « Manquants en envies ».</div>`; return; }
+  if (!r.total) { $("#wb").innerHTML = `<div class="empty"><div class="e">${ic("star")}</div><h3>Aucune envie pour l'instant</h3>Scanne un objet, ou ouvre une série et choisis « Manquants en envies ».</div>`; return; }
   // les tomes d'une même série sont regroupés : « Bleach · tomes 1, 4 »
   const series = new Map(), singles = [];
   for (const it of r.items) {
@@ -74,16 +74,17 @@ export async function viewSettings() {
   const groups = [...new Set(settings.map((s) => s.group))];
   const [ks, ps] = await Promise.all([api("/api/komga/status").catch(() => ({})), api("/api/plex/status").catch(() => ({}))]);
   v.innerHTML = `<div class="page-head"><div><h1>Réglages</h1><div class="sub">Tout est gratuit. Les clés restent sur ton serveur.</div></div></div>
-    ${S.update ? `<div class="panel" style="border-color:rgba(239,108,92,.5);background:rgba(239,108,92,.07)"><h3 style="color:var(--red)">⬆ Nouvelle version disponible</h3>
+    ${S.update ? `<div class="panel" style="border-color:rgba(239,108,92,.5);background:rgba(239,108,92,.07)"><h3 style="color:var(--red)">Nouvelle version disponible</h3>
       <p style="margin:0 0 8px;font-size:14px">Ton serveur fait tourner <b>${esc(S.update.current)}</b>, la dernière version est <b>${esc(S.update.latest)}</b>. Dans le terminal du serveur :</p>
       <code style="display:block;white-space:pre-wrap;background:var(--s2);padding:10px;border-radius:10px;font-size:12.5px">cd /var/lib/casaos/apps/collecmaison && docker compose pull && docker compose up -d</code>
       <p class="muted" style="font-size:12.5px;margin:8px 0 0">« docker restart » ne suffit pas : il relance l'ancienne image.</p></div>` : ""}
-    <div class="panel"><h3>📱 Accès depuis le téléphone</h3><div id="pa"><div class="spinner"></div></div></div>
-    <div class="panel"><div class="row" style="margin-bottom:10px"><h3 class="grow" style="margin:0">🩺 Tester les API</h3><button class="btn sm primary" id="diag">Tester toutes les API</button></div>
+    <div class="panel"><h3>Couleur du mur</h3><div class="walls" id="walls">${window.__walls.map(([k, l]) => `<button data-w="${k}" class="${window.__wall() === k ? "on" : ""}"><i data-wall="${k}"></i>${l}</button>`).join("")}</div></div>
+    <div class="panel"><h3>Accès depuis le téléphone</h3><div id="pa"><div class="spinner"></div></div></div>
+    <div class="panel"><div class="row" style="margin-bottom:10px"><h3 class="grow" style="margin:0">Tester les API</h3><button class="btn sm primary" id="diag">Tester toutes les API</button></div>
       <p class="muted" style="font-size:13px;margin:0" id="diag-out">Vérifie, depuis ton serveur, que chaque base (livres, musique, objets, cartes, recherche web) répond bien.</p></div>
-    <div class="panel"><div class="row" style="margin-bottom:6px"><h3 class="grow" style="margin:0">🖼 Jaquettes</h3><button class="btn sm" id="cov-run">Chercher toutes les jaquettes</button></div>
+    <div class="panel"><div class="row" style="margin-bottom:6px"><h3 class="grow" style="margin:0">Jaquettes</h3><button class="btn sm" id="cov-run">Chercher toutes les jaquettes</button></div>
       <p class="muted" style="font-size:13px;margin:0" id="cov-out">Cherche sur internet une image pour chaque livre qui n'en a pas, et une image différente pour chaque tome d'une série (au lieu de la même partout).</p></div>
-    <div class="panel" id="rd-panel"><h3>📖 Mode de lecture par défaut (Komga)</h3><div id="rd"><div class="loading">…</div></div></div>
+    <div class="panel" id="rd-panel"><h3>Mode de lecture par défaut (Komga)</h3><div id="rd"><div class="loading">…</div></div></div>
     <form id="sf">${groups.map((g) => `<div class="panel"><div class="row" style="margin-bottom:10px"><h3 class="grow" style="margin:0">${esc(g)}${g === "Komga" ? ` · <span class="${ks.ok ? "ok" : "ko"}" style="text-transform:none;letter-spacing:0">${ks.ok ? `✓ relié (${(ks.libraries || []).length} bibliothèque${(ks.libraries || []).length > 1 ? "s" : ""})` : ks.configured ? "✗ ne répond pas" : "non configuré"}</span>` : ""}${g === "Plex" ? ` · <span class="${ps.ok ? "ok" : "ko"}" style="text-transform:none;letter-spacing:0">${ps.ok ? `✓ ${esc(ps.name || "relié")} (${(ps.sections || []).length} bibliothèque${(ps.sections || []).length > 1 ? "s" : ""} vidéo)` : ps.configured ? `✗ ${esc(ps.error || "ne répond pas")}` : "non configuré"}</span>` : ""}</h3>
         ${["Komga", "Plex", "Prix", "Métadonnées"].includes(g) ? `<button type="button" class="btn sm g-test">Tester</button>` : ""}</div>
       <div class="form">${settings.filter((s) => s.group === g).map((s) => s.key === "PLEX_SECTIONS" ? plexSectionsHTML(s, ps) : `<div class="field ${s.help && s.help.length > 60 ? "full" : ""}"><label>${esc(s.label)}${s.set ? ' <span class="ok">✓</span>' : ""}</label>
@@ -98,12 +99,13 @@ export async function viewSettings() {
       const d = await api("/api/diagnostic");
       const okN = d.results.filter((r) => r.ok).length, bad = d.results.filter((r) => !r.ok && !r.optional).length;
       $("#diag-out").outerHTML = `<div id="diag-out"><p style="margin:0 0 8px;font-size:13.5px"><b class="ok">${okN} OK</b>${bad ? ` · <b class="ko">${bad} en panne</b>` : ""} · v${esc(d.version)}${d.build_date ? ` du ${esc(d.build_date)}` : ""}</p>
-        <div class="list">${d.results.map((r) => `<div class="svc ${r.optional ? "opt" : ""}"><span>${r.ok ? "✅" : r.optional ? "⚪" : "⚠️"} ${esc(r.name)}</span><span class="${r.ok ? "ok" : r.optional ? "muted" : "ko"}" style="text-align:right">${esc(r.detail)}${r.ms ? ` · ${r.ms} ms` : ""}</span></div>`).join("")}</div></div>`;
+        <div class="list">${d.results.map((r) => `<div class="svc ${r.optional ? "opt" : ""}"><span><i class="dot ${r.ok ? "ok" : r.optional ? "" : "ko"}"></i>${esc(r.name)}</span><span class="${r.ok ? "ok" : r.optional ? "muted" : "ko"}" style="text-align:right">${esc(r.detail)}${r.ms ? ` · ${r.ms} ms` : ""}</span></div>`).join("")}</div></div>`;
       $("#diag-out").scrollIntoView({ behavior: "smooth", block: "start" });
     } catch (err) { toast(err.message); }
     b.disabled = false; b.textContent = "Relancer le test";
     if (btn) { btn.disabled = false; btn.textContent = "Tester"; }
   };
+  $("#walls").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; window.__wall(b.dataset.w); $$("#walls button").forEach((x) => x.classList.toggle("on", x === b)); };
   $("#diag").onclick = () => runDiag();
   // « Tester » d'un groupe : enregistre d'abord ce qui vient d'être saisi, puis teste toutes les API
   $$(".g-test").forEach((b) => (b.onclick = async () => {
@@ -133,7 +135,7 @@ export async function viewSettings() {
     const values = Object.fromEntries($$("#sf input").map((i) => [i.name, i.value]));
     try {
       const r = await api("/api/settings", { method: "PUT", body: { values } });
-      S.meta = await api("/api/meta");
+      S.meta = dressMeta(await api("/api/meta"));
       toast(r.komga?.ok ? "Enregistré ✓ — Komga relié" : "Enregistré ✓");
       viewSettings();
     } catch (err) { toast(err.message); }
@@ -145,17 +147,17 @@ function plexSectionsHTML(s, ps) {
   const secs = ps.sections || [];
   return `<div class="field full"><label>${esc(s.label)}</label><input type="hidden" name="PLEX_SECTIONS" id="plex-sections" value="${esc(s.value || "")}">
     ${secs.length ? `<div class="plx-sec" style="display:flex;flex-wrap:wrap;gap:8px">${secs.map((x) => `<label class="chip ${!chosen.size || chosen.has(String(x.key)) ? "on" : ""}" style="display:inline-flex;gap:6px;align-items:center">
-      <input type="checkbox" value="${esc(x.key)}" ${!chosen.size || chosen.has(String(x.key)) ? "checked" : ""} style="accent-color:var(--gold)" onchange="this.parentNode.classList.toggle('on', this.checked)">${x.type === "show" ? "📺" : "🎬"} ${esc(x.title)}</label>`).join("")}</div>`
+      <input type="checkbox" value="${esc(x.key)}" ${!chosen.size || chosen.has(String(x.key)) ? "checked" : ""} style="accent-color:var(--gold)" onchange="this.parentNode.classList.toggle('on', this.checked)">${x.type === "show" ? "" : ""} ${esc(x.title)}</label>`).join("")}</div>`
       : `<div class="muted" style="font-size:13px">Renseigne d'abord l'adresse et le jeton Plex, enregistre : la liste de tes bibliothèques apparaîtra ici.</div>`}
     <div class="help">${esc(s.help)}</div></div>`;
 }
 
 // ------------------------------------------------------------ historique de tout ce qui a été scanné / vérifié
-const KIND = { barcode: "📷 Code-barres", titre: "🔎 Titre", carte: "🃏 Carte" };
+const KIND = { barcode: "Code-barres", titre: "Titre", carte: "Carte" };
 export async function viewHistory() {
   const v = view();
   const h = { q: "", offset: 0, rows: [] };
-  v.innerHTML = `<div class="page-head"><div><h1>Historique</h1><div class="sub" id="hs">&nbsp;</div></div><a class="btn sm" href="#/scan">📷 Scanner</a></div>
+  v.innerHTML = `<div class="page-head"><div><h1>Historique</h1><div class="sub" id="hs">&nbsp;</div></div><a class="btn sm" href="#/scan">${ic("camera")} Scanner</a></div>
     <div class="toolbar"><div class="search"><svg viewBox="0 0 24 24" style="stroke:var(--faint);fill:none;stroke-width:2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
       <input class="input" id="hq" type="search" placeholder="Titre, code-barres…"></div><button class="btn sm ghost" id="hclr">Tout effacer</button></div>
     <div id="hl"><div class="spinner"></div></div>`;
@@ -176,12 +178,12 @@ export async function viewHistory() {
       const vd = resale && s.asked_price ? verdictHTML(resale, s.asked_price).match(/class="verdict (v-\w+)"/)?.[1] : "";
       const vlabel = { "v-great": ["Très bonne affaire", "good"], "v-good": ["Bonne affaire", "good"], "v-meh": ["Marge faible", "mid"], "v-bad": ["À éviter", "bad"] }[vd];
       html += `<div class="li" data-sid="${s.id}">${s.cover_url ? `<img src="${esc(s.cover_url)}" loading="lazy" onerror="this.style.visibility='hidden'">` : `<div class="ph">${cat(s.category).icon}</div>`}
-        <div class="tx"><b>${esc(s.title || `Code ${s.query}`)}</b><span>${time(s.created_at)} · ${KIND[s.kind] || "📷"}${s.category ? ` · ${esc(cat(s.category).label)}` : ""}${s.asked_price ? ` · demandé ${eur(s.asked_price)}` : ""}</span>
+        <div class="tx"><b>${esc(s.title || `Code ${s.query}`)}</b><span>${time(s.created_at)} · ${KIND[s.kind] || ""}${s.category ? ` · ${esc(cat(s.category).label)}` : ""}${s.asked_price ? ` · demandé ${eur(s.asked_price)}` : ""}</span>
           <div class="row" style="gap:5px;margin-top:4px">${s.added_item_id ? `<span class="badge good">✓ dans la biblio</span>` : ""}${vlabel ? `<span class="badge ${vlabel[1]}">${vlabel[0]}</span>` : ""}${!s.title ? `<span class="badge">non reconnu</span>` : ""}</div></div>
         <div style="text-align:right"><span class="val ${val ? "" : "none"}">${val ? eur(resale) : "—"}</span><br><button class="btn sm ghost" data-del="${s.id}" style="padding:4px 8px;margin-top:4px" title="Retirer">✕</button></div></div>`;
     }
     $("#hl").innerHTML = h.rows.length ? `<div class="list">${html}</div>${h.offset < r.total ? `<div style="text-align:center;margin:18px"><button class="btn" id="hmore">Voir plus</button></div>` : ""}`
-      : `<div class="empty"><div class="e">🕘</div><h3>Aucun scan pour l'instant</h3>Tout ce que tu scannes ou vérifies (codes-barres, titres, cartes) s'affichera ici, avec la valeur et le prix demandé.</div>`;
+      : `<div class="empty"><div class="e">${ic("clock")}</div><h3>Aucun scan pour l'instant</h3>Tout ce que tu scannes ou vérifies (codes-barres, titres, cartes) s'affichera ici, avec la valeur et le prix demandé.</div>`;
     const hm = $("#hmore"); if (hm) hm.onclick = () => load(true);
   };
   $("#hq").oninput = debounce((e) => { h.q = e.target.value.trim(); load(); }, 250);
@@ -217,7 +219,7 @@ async function drawReadingDefaults() {
   const row = (scope, key, label, sub, pr = {}) => `<div class="svc" style="align-items:center;flex-wrap:wrap" data-scope="${scope}" data-key="${esc(key)}">
       <span style="flex:1;min-width:160px"><b>${esc(label)}</b>${sub ? `<br><span class="muted" style="font-size:12px">${esc(sub)}</span>` : ""}</span>
       <select class="input rd-mode" style="width:auto;padding:7px 30px 7px 10px">${sel(pr.mode)}</select>
-      <label class="switch-line" style="margin:0"><span class="switch rd-pan ${pr.panels ? "on" : ""}"></span><span style="font-size:13px">Vignettes</span></label>
+      <label class="switch-line" style="margin:0"><span class="switch rd-pan ${pr.panels ? "on" : ""}"></span><span style="font-size:13px">Case par case</span></label>
       ${scope === "path" ? `<button class="btn sm ghost rd-del" title="Retirer">✕</button>` : ""}</div>`;
   const rules = P.paths || [];
   box.innerHTML = `<p class="muted" style="font-size:13px;margin:0 0 6px">Ordre de priorité : une série réglée à part &gt; un dossier &gt; la bibliothèque &gt; automatique (sens indiqué dans Komga, nom du dossier).</p>

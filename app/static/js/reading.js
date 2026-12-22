@@ -1,25 +1,24 @@
 // Komga : accueil numérique, fiches série (papier + numérique), liseuse intégrée
-import { $, $$, S, api, esc, eur, toast, sheet, closeSheet, ic, cat, condShort, condLabel, linksHTML, quickLinks, imgOr, view, fakeCover } from "./core.js";
+import { $, $$, S, api, esc, eur, toast, sheet, closeSheet, ic, cat, condShort, condLabel, linksHTML, quickLinks, imgOr, view, fakeCover, debounce } from "./core.js";
 import { openItemSheet, fixSheet } from "./item.js";
 
 const kState = { lib: "", search: "" };
 
 function seriesBook(s, i = 0) {
   const tags = [];
-  if (s.books && s.read >= s.books) tags.push(`<span class="tag done">✓ lu</span>`);
-  else if (s.read) tags.push(`<span class="tag digital">lu ${s.read}/${s.books}</span>`);
-  if (s.physical) tags.push(`<span class="tag paper">📖 ${s.physical}</span>`);
+  if (s.books && s.read >= s.books) tags.push(`<span class="tag done">${ic("check")}Lu</span>`);
+  if (s.physical) tags.push(`<span class="tag serie" title="${s.physical} en papier">${ic("read")}${s.physical}</span>`);
   const prog = s.books ? (s.read / s.books) * 100 : 0;
-  return `<div class="book" data-ks="${s.id}" style="animation:rise .4s var(--ease) ${Math.min(i, 14) * 30}ms both"><div class="bc">${imgOr(s.thumb, s.title)}
+  return `<div class="book" tabindex="0" role="button" data-ks="${s.id}"><div class="bc">${imgOr(s.thumb, s.title)}
     ${tags.length ? `<div class="tags">${tags.join("")}</div>` : ""}${prog ? `<div class="pg"><i style="width:${prog}%"></i></div>` : ""}</div>
-    <div class="cap">${esc(s.title)}<span>${s.books} tome${s.books > 1 ? "s" : ""}</span></div></div>`;
+    <div class="cap"><b>${esc(s.title)}</b><span>${s.read && s.read < s.books ? `${s.read} lu${s.read > 1 ? "s" : ""} sur ${s.books}` : `${s.books} tome${s.books > 1 ? "s" : ""}`}</span></div></div>`;
 }
-const readingBook = (b, i) => `<div class="book" data-read="${b.id}" style="animation:rise .4s var(--ease) ${i * 30}ms both"><div class="bc">${imgOr(b.thumb, b.title)}<div class="pg"><i style="width:${b.progress}%"></i></div></div>
-  <div class="cap">${esc(b.series_title || b.title)}<span>Tome ${esc(b.number || "?")} · ${b.progress} %</span></div></div>`;
+const readingBook = (b, i) => `<div class="book" tabindex="0" role="button" data-read="${b.id}"><div class="bc">${imgOr(b.thumb, b.title)}<div class="pg"><i style="width:${b.progress}%"></i></div></div>
+  <div class="cap"><b>${esc(b.series_title || b.title)}</b><span>Tome ${esc(b.number || "?")}, ${b.progress} %</span></div></div>`;
 
 export function komgaSetupHTML(st) {
   if (st?.configured && !st.ok) return `<div class="panel"><h3>Komga ne répond pas</h3><p class="muted">Erreur : <code>${esc(st.error || "?")}</code></p><a class="btn" href="#/reglages">Vérifier les réglages</a></div>`;
-  return `<div class="empty"><div class="e">💾</div><h3>Relie ton serveur Komga</h3>Tes mangas, BD et livres numériques apparaîtront ici, à côté de tes tomes papier,<br>et tu pourras les lire directement dans CollecMaison.<br><br><a class="btn primary" href="#/reglages">Configurer Komga</a></div>`;
+  return `<div class="empty"><div class="e">${ic("server")}</div><h3>Relie ton serveur Komga</h3>Tes mangas, BD et livres numériques apparaîtront ici, à côté de tes tomes papier,<br>et tu pourras les lire directement dans CollecMaison.<br><br><a class="btn primary" href="#/reglages">Configurer Komga</a></div>`;
 }
 
 export async function renderKomgaHome(box, { search = "" } = {}) {
@@ -29,7 +28,7 @@ export async function renderKomgaHome(box, { search = "" } = {}) {
   if (!st.ok) { box.innerHTML = komgaSetupHTML(st); return; }
   const libs = st.libraries || [];
   if (search) kState.search = search;
-  box.innerHTML = `<div class="chips" id="klibs"><span class="chip ${!kState.lib && !kState.search ? "on" : ""}" data-v="">Accueil</span>${libs.map((l) => `<span class="chip ${kState.lib === l.id ? "on" : ""}" data-v="${l.id}">${esc(l.name)}</span>`).join("")}</div><div id="kb"></div>`;
+  box.innerHTML = `<div class="chips" id="klibs"><button class="chip ${!kState.lib && !kState.search ? "on" : ""}" data-v="">Accueil</button>${libs.map((l) => `<button class="chip ${kState.lib === l.id ? "on" : ""}" data-v="${l.id}">${esc(l.name)}</button>`).join("")}</div><div id="kb"></div>`;
   const kb = $("#kb", box);
   kb.onclick = (e) => {
     const b = e.target.closest(".book"); if (!b) return;
@@ -53,14 +52,14 @@ export async function renderKomgaHome(box, { search = "" } = {}) {
   if (kState.lib) return grid({ library_id: kState.lib }, libs.find((l) => l.id === kState.lib)?.name || "");
   const shelf = (title, inner, cls = "", link = "") => `<section class="shelf"><div class="shelf-head"><h2>${title}</h2>${link}</div><div class="shelf-row ${cls}">${inner}</div><div class="wood"></div></section>`;
   let html = "";
-  if (home.in_progress?.length) html += shelf("📖 Continuer la lecture", home.in_progress.map(readingBook).join(""), "reading");
-  if (home.latest?.length) html += shelf("🆕 Ajouts récents", home.latest.map(seriesBook).join(""));
+  if (home.in_progress?.length) html += shelf("Continuer la lecture", home.in_progress.map(readingBook).join(""), "reading");
+  if (home.latest?.length) html += shelf("Ajouts récents", home.latest.map(seriesBook).join(""));
   kb.innerHTML = html + libs.map((l) => `<div data-lib="${l.id}"></div>`).join("");
   for (const l of libs) {
     try {
       const r = await api(`/api/komga/series?${new URLSearchParams({ library_id: l.id, size: 24 })}`);
       const el = $(`[data-lib="${l.id}"]`, kb); if (!el || !r.items.length) continue;
-      el.innerHTML = shelf(`💾 ${esc(l.name)}`, r.items.map(seriesBook).join(""), "", `<a href="#" data-golib="${l.id}">Tout voir (${r.total}) →</a>`);
+      el.innerHTML = shelf(`${esc(l.name)}`, r.items.map(seriesBook).join(""), "", `<a href="#" data-golib="${l.id}">Tout voir (${r.total})</a>`);
       $("[data-golib]", el).onclick = (e) => { e.preventDefault(); kState.lib = l.id; renderKomgaHome(box); };
     } catch (e) {}
   }
@@ -68,9 +67,10 @@ export async function renderKomgaHome(box, { search = "" } = {}) {
 
 export async function viewLecture() {
   const v = view();
-  v.innerHTML = `<div class="page-head"><div><h1>Lecture</h1><div class="sub">Ta bibliothèque numérique Komga</div></div></div>
+  v.innerHTML = `<div class="page-head"><div><h1>Lire</h1><div class="sub">Ta bibliothèque numérique Komga</div></div></div>
     <form class="toolbar" id="kf"><div class="search">${ic("search")}<input class="input" id="kq" type="search" placeholder="Chercher une série…" value="${esc(kState.search)}"></div></form><div id="kbox"></div>`;
   $("#kf").onsubmit = (e) => { e.preventDefault(); kState.search = $("#kq").value.trim(); renderKomgaHome($("#kbox")); };
+  $("#kq").oninput = debounce((e) => { const q = e.target.value.trim(); if (q === kState.search || q.length === 1) return; kState.search = q; renderKomgaHome($("#kbox")); }, 280);
   await renderKomgaHome($("#kbox"));
 }
 
@@ -81,7 +81,7 @@ export async function viewSerie(source, a, b) {
   v.innerHTML = `<div class="spinner"></div>`;
   let d;
   try { d = source === "komga" ? await api(`/api/komga/series/${a}`) : await api(`/api/biblio/group?${new URLSearchParams({ category: a, key: decodeURIComponent(b) })}`); }
-  catch (e) { v.innerHTML = `<div class="empty"><div class="e">🤷</div><h3>Série introuvable</h3>${esc(e.message)}</div>`; return; }
+  catch (e) { v.innerHTML = `<div class="empty"><div class="e">${ic("search")}</div><h3>Série introuvable</h3>${esc(e.message)}</div>`; return; }
   const k = d.komga, chapters = d.komga_kind === "chapters", category = d.category || "manga";
   const cover = d.cover || k?.thumb || "";
   const unit = chapters ? "chapitre" : "tome";
@@ -122,10 +122,10 @@ export async function viewSerie(source, a, b) {
     let body = "";
     if (sx.tab === "owned") {
       body = owned.length ? `<div class="sx-grid">${owned.map((t) => tile(t, "owned")).join("")}</div>`
-        : `<div class="sx-empty">Aucun ${unit} papier pour l'instant.<br><button class="btn primary" id="s-add2">➕ Ajouter un tome</button></div>`;
+        : `<div class="sx-empty">Aucun ${unit} papier pour l'instant.<br><button class="btn primary" id="s-add2">${ic("plus")} Ajouter un tome</button></div>`;
     } else if (sx.tab === "catalog") {
       body = !cg ? `<div class="spinner"></div><p class="muted" style="text-align:center">Recherche de tous les livres de la série…</p>`
-        : !cg.books.length ? `<div class="sx-empty">Je n'ai pas trouvé le catalogue de cette série sur internet.<br><button class="btn" id="c-retry">🔄 Réessayer</button></div>`
+        : !cg.books.length ? `<div class="sx-empty">Je n'ai pas trouvé le catalogue de cette série sur internet.<br><button class="btn" id="c-retry">${ic("refresh")} Réessayer</button></div>`
         : `<div class="sx-note"><div><b>${cg.missing} livre${cg.missing > 1 ? "s" : ""} à trouver</b> sur ${cg.books.length} référencés · tu en as ${cg.owned}</div>
             <div class="sx-hint">Catalogue d'après Google Books / Open Library : quelques éditions ou rééditions peuvent apparaître en double.</div></div>
           <div class="sx-grid">${cg.books.map((b, i) => [b, i]).sort((x, y) => (!!x[0].owned_id) - (!!y[0].owned_id)).map(([b, i]) => `<button class="sx-tome ${b.owned_id ? "" : "ghost"} ${b.wish_id ? "wished" : ""}" data-ci="${i}">
@@ -142,7 +142,7 @@ export async function viewSerie(source, a, b) {
       sx.page = Math.min(sx.page, pages - 1);
       const slice = d.chapters.slice(sx.page * 100, sx.page * 100 + 100);
       body = `${next ? `<a class="sx-continue" href="#/lire/${next.id}"><span class="sx-cc"><img src="${esc(next.thumb)}" alt="" onerror="this.remove()"></span>
-            <span><small>${next.page > 0 ? "Reprendre" : "À lire ensuite"}</small><b>Chapitre ${esc(next.number)}</b><span>${esc(next.title && !/^\d+$/.test(next.title) ? next.title : "")}</span></span><span class="sx-go">▶</span></a>` : ""}
+            <span><small>${next.page > 0 ? "Reprendre" : "À lire ensuite"}</small><b>Chapitre ${esc(next.number)}</b><span>${esc(next.title && !/^\d+$/.test(next.title) ? next.title : "")}</span></span><span class="sx-go">${ic("play")}</span></a>` : ""}
         <div class="sx-chhead"><span>${plural(d.komga_count, "chapitre")} · ${d.komga_read} lu${d.komga_read > 1 ? "s" : ""}</span>
           <div class="sx-legend"><i class="r"></i>lu <i class="p"></i>en cours <i></i>à lire</div></div>
         ${pages > 1 ? `<div class="sx-pager">${Array.from({ length: pages }, (_, i) => `<button class="${i === sx.page ? "on" : ""}" data-p="${i}">${i * 100 + 1}–${Math.min((i + 1) * 100, d.chapters.length)}</button>`).join("")}</div>` : ""}
@@ -168,16 +168,16 @@ export async function viewSerie(source, a, b) {
               <div class="sx-ptext">Collection papier complète à <b>${pct} %</b>${d.volumes_total ? ` · ${d.volumes_total} tomes parus${d.total_source === "estimated" ? " (estimation)" : ""}` : ` · jusqu'au tome ${last}`}</div>` : ""}
           </div></div></section>
       <div class="sx-actions">
-        ${next ? `<a class="btn sky" href="#/lire/${next.id}">▶ ${next.page > 0 ? "Reprendre" : "Lire"} ${chapters ? "le chapitre" : "le tome"} ${esc(next.number)}</a>` : ""}
-        ${k ? `<button class="btn" id="s-panels">▦ Vignette par vignette</button>` : ""}
-        <button class="btn ${k ? "" : "primary"}" id="s-add">➕ Ajouter un tome</button>
-        ${missing.length ? `<button class="btn" id="s-wish">✨ Manquants en envies</button>` : ""}
-        ${cg?.missing ? `<button class="btn" id="c-wish">✨ Livres manquants en envies</button>` : ""}
-        ${d.physical_count ? `<button class="btn ghost" id="s-cov">🖼 Jaquettes</button>` : ""}
-        ${k?.url ? `<a class="btn ghost" href="${esc(k.url)}" target="_blank" rel="noopener">Komga ↗</a>` : ""}</div>
+        ${next ? `<a class="btn sky" href="#/lire/${next.id}">${ic("play")} ${next.page > 0 ? "Reprendre" : "Lire"} ${chapters ? "le chapitre" : "le tome"} ${esc(next.number)}</a>` : ""}
+        ${k ? `<button class="btn" id="s-panels">${ic("panels")} Lire case par case</button>` : ""}
+        <button class="btn ${k ? "" : "primary"}" id="s-add">${ic("plus")} Ajouter un tome</button>
+        ${missing.length ? `<button class="btn" id="s-wish">${ic("star")} Manquants en envies</button>` : ""}
+        ${cg?.missing ? `<button class="btn" id="c-wish">${ic("star")} Livres manquants en envies</button>` : ""}
+        ${d.physical_count ? `<button class="btn ghost" id="s-cov">${ic("image")} Jaquettes</button>` : ""}
+        ${k?.url ? `<a class="btn ghost" href="${esc(k.url)}" target="_blank" rel="noopener">Komga ${ic("ext")}</a>` : ""}</div>
       ${d.summary ? `<p class="sx-summary clamp" onclick="this.classList.toggle('clamp')">${esc(d.summary)}</p>` : ""}
-      ${cg?.missing && sx.tab !== "catalog" ? `<button class="sx-alert" id="c-alert"><b>⚠ ${cg.missing} livre${cg.missing > 1 ? "s" : ""} manquant${cg.missing > 1 ? "s" : ""}</b><span>${cg.owned} possédé${cg.owned > 1 ? "s" : ""} sur ${cg.books.length} référencés</span><em>Voir →</em></button>` : ""}
-      ${missing.length && sx.tab !== "missing" ? `<button class="sx-alert" id="s-alert"><b>⚠ ${plural(missing.length, "tome")} manquant${missing.length > 1 ? "s" : ""}</b><span>${esc(d.missing_ranges || "")}</span><em>Voir →</em></button>` : ""}
+      ${cg?.missing && sx.tab !== "catalog" ? `<button class="sx-alert" id="c-alert"><b>${ic("warn")} ${cg.missing} livre${cg.missing > 1 ? "s" : ""} manquant${cg.missing > 1 ? "s" : ""}</b><span>${cg.owned} possédé${cg.owned > 1 ? "s" : ""} sur ${cg.books.length} référencés</span><em>Voir</em></button>` : ""}
+      ${missing.length && sx.tab !== "missing" ? `<button class="sx-alert" id="s-alert"><b>${ic("warn")} ${plural(missing.length, "tome")} manquant${missing.length > 1 ? "s" : ""}</b><span>${esc(d.missing_ranges || "")}</span><em>Voir</em></button>` : ""}
       <div class="sx-tabs">${tabs.map(([key, l, n]) => `<button data-t="${key}" class="${sx.tab === key ? "on" : ""} ${key === "missing" && n ? "sx-tab-miss" : ""}">${l}<span>${n}</span></button>`).join("")}</div>
       <div class="sx-body">${body}</div>`;
     const ca = $("#c-alert", v); if (ca) ca.onclick = () => { sx.tab = "catalog"; draw(); };
@@ -209,11 +209,11 @@ export async function viewSerie(source, a, b) {
       window.dispatchEvent(new HashChangeEvent("hashchange"));
     };
     const sc = $("#s-cov"); if (sc) sc.onclick = async () => {
-      sc.disabled = true; sc.textContent = "🖼 Recherche…";
+      sc.disabled = true; sc.textContent = "Recherche…";
       await api("/api/covers/run", { method: "POST", body: { category, key: source === "papier" ? decodeURIComponent(b || "") : "", force: false } });
       const t = setInterval(async () => {
         const st = await api("/api/covers/status");
-        sc.textContent = `🖼 ${st.done}/${st.total}`;
+        sc.textContent = `${st.done}/${st.total}`;
         if (!st.running) { clearInterval(t); toast(`${plural(st.fixed, "jaquette")} trouvée${st.fixed > 1 ? "s" : ""}`); window.dispatchEvent(new HashChangeEvent("hashchange")); }
       }, 1500);
     };
@@ -225,7 +225,7 @@ const sx = { tab: "owned", page: 0, cat: null, catLoading: "" };
 function catBook(d, b, category) {
   const sh = sheet(`<h2 style="margin-top:0">${esc(b.title)}</h2><p class="muted" style="margin-top:-6px">${esc([b.author, b.publisher, b.year].filter(Boolean).join(" · "))}</p>
     ${b.cover_url ? `<img src="${esc(b.cover_url)}" alt="" style="max-height:200px;border-radius:10px;display:block;margin:0 auto 12px">` : ""}
-    <div class="list">${b.owned_id ? `<a class="btn block" href="#/item/${b.owned_id}">✓ Voir ma fiche</a>` : `<button class="btn primary block" id="cb-own">📖 Je l'ai</button>${b.wish_id ? `<a class="btn block" href="#/item/${b.wish_id}">✨ Déjà dans mes envies</a>` : `<button class="btn block" id="cb-wish">✨ Ajouter à mes envies</button>`}`}
+    <div class="list">${b.owned_id ? `<a class="btn block" href="#/item/${b.owned_id}">✓ Voir ma fiche</a>` : `<button class="btn primary block" id="cb-own">${ic("read")} Je l'ai</button>${b.wish_id ? `<a class="btn block" href="#/item/${b.wish_id}">${ic("star")} Déjà dans mes envies</a>` : `<button class="btn block" id="cb-wish">${ic("star")} Ajouter à mes envies</button>`}`}
       <div class="h3" style="margin-top:8px">Prix en occasion</div>${linksHTML(quickLinks(b.title, category))}</div>`);
   const add = async (status) => {
     await api("/api/series/create", { method: "POST", body: { name: d.title, category, books: [{ ...b, status }] } });
@@ -242,13 +242,13 @@ function addTome(d, number, status = "owned") {
 }
 function tomeSheet(d, t) {
   const sh = sheet(`<h2>${esc(d.title)} — tome ${esc(t.number)}</h2>
-    ${t.komga ? `<p class="muted" style="margin-top:-6px">💾 Sur Komga · ${t.komga.pages} pages${t.komga.completed ? " · ✓ lu" : t.komga.page ? ` · page ${t.komga.page}` : ""}</p>` : ""}
-    <p class="muted">${t.physical.length ? `📖 En papier : ${t.physical.map((p) => `${esc(condLabel(p.condition) || "—")}${p.value ? ` (${eur(p.value)})` : ""}`).join(", ")}` : "Tu n'as pas ce tome en papier."}</p>
-    <div class="list">${t.komga ? `<a class="btn sky block" href="#/lire/${t.komga.id}">▶ ${t.komga.page && !t.komga.completed ? "Reprendre" : "Lire"} maintenant</a>` : ""}
-      ${t.physical.map((p) => `<a class="btn block" href="#/item/${p.id}">Ma fiche papier (${esc(condShort(p.condition) || "—")})</a><button class="btn block t-fix" data-id="${p.id}">🔎 Corriger titre / jaquette de ce tome</button>`).join("")}
-      <button class="btn block" id="t-add">➕ ${t.physical.length ? "Ajouter un autre exemplaire" : "Je l'ai en papier"}</button>
-      ${!t.physical.length && !(t.wish || []).length ? `<button class="btn block" id="t-wish">✨ Ajouter à mes envies</button>` : ""}
-      ${(t.wish || []).map((w) => `<a class="btn block" href="#/item/${w.id}">✨ Dans mes envies</a>`).join("")}
+    ${t.komga ? `<p class="muted" style="margin-top:-6px">${ic("server")} Sur Komga · ${t.komga.pages} pages${t.komga.completed ? " · ✓ lu" : t.komga.page ? ` · page ${t.komga.page}` : ""}</p>` : ""}
+    <p class="muted">${t.physical.length ? `En papier : ${t.physical.map((p) => `${esc(condLabel(p.condition) || "—")}${p.value ? ` (${eur(p.value)})` : ""}`).join(", ")}` : "Tu n'as pas ce tome en papier."}</p>
+    <div class="list">${t.komga ? `<a class="btn sky block" href="#/lire/${t.komga.id}">${ic("play")} ${t.komga.page && !t.komga.completed ? "Reprendre" : "Lire"} maintenant</a>` : ""}
+      ${t.physical.map((p) => `<a class="btn block" href="#/item/${p.id}">Ma fiche papier (${esc(condShort(p.condition) || "—")})</a><button class="btn block t-fix" data-id="${p.id}">${ic("fix")} Corriger titre / jaquette de ce tome</button>`).join("")}
+      <button class="btn block" id="t-add">${ic("plus")} ${t.physical.length ? "Ajouter un autre exemplaire" : "Je l'ai en papier"}</button>
+      ${!t.physical.length && !(t.wish || []).length ? `<button class="btn block" id="t-wish">${ic("star")} Ajouter à mes envies</button>` : ""}
+      ${(t.wish || []).map((w) => `<a class="btn block" href="#/item/${w.id}">${ic("star")} Dans mes envies</a>`).join("")}
       <div class="h3" style="margin-top:8px">Prix en occasion</div>${linksHTML(quickLinks(`${d.title} tome ${t.number}`, d.category))}</div>`);
   $("#t-add", sh).onclick = () => addTome(d, t.number);
   $$(".t-fix", sh).forEach((bt) => (bt.onclick = async () => { const it = await api(`/api/items/${bt.dataset.id}`); closeSheet(true); fixSheet(it, () => window.dispatchEvent(new HashChangeEvent("hashchange"))); }));

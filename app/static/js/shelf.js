@@ -1,3 +1,4 @@
+import { ic } from "./core.js";
 // Scanner une étagère : une ou plusieurs photos -> tous les livres lus sur les tranches, regroupés par série
 import { $, $$, api, esc, toast, cat, S } from "./core.js";
 
@@ -5,16 +6,16 @@ let found = [];   // livres trouvés (toutes photos confondues)
 
 export function drawShelf(box) {
   box.innerHTML = `<div class="panel">
-      <h3 style="margin-top:0">📚 Ajouter plusieurs livres d'un coup</h3>
+      <h3 style="margin-top:0">${ic("series")} Ajouter plusieurs livres d'un coup</h3>
       <p class="muted" style="margin-top:0;font-size:13.5px">Prends en photo une rangée de ta bibliothèque, <b>tranches bien de face</b>, une étagère à la fois, sans contre-jour.
         CollecMaison lit chaque tranche, retrouve le livre et range les tomes d'une même série ensemble. Tu vérifies, puis tu ajoutes tout.</p>
       <div class="btns" style="justify-content:flex-start;flex-wrap:wrap">
-        <label class="btn primary" style="cursor:pointer">📷 Prendre une photo<input type="file" accept="image/*" capture="environment" id="sh-cam" hidden></label>
-        <label class="btn" style="cursor:pointer">🖼 Choisir des photos<input type="file" accept="image/*" multiple id="sh-files" hidden></label>
-        <button class="btn" id="sh-list">📋 Coller une liste</button>
+        <label class="btn primary" style="cursor:pointer">${ic("camera")} Prendre une photo<input type="file" accept="image/*" capture="environment" id="sh-cam" hidden></label>
+        <label class="btn" style="cursor:pointer">${ic("image")} Choisir des photos<input type="file" accept="image/*" multiple id="sh-files" hidden></label>
+        <button class="btn" id="sh-list">${ic("list")} Coller une liste</button>
         ${found.length ? `<button class="btn ghost" id="sh-clear">Tout effacer</button>` : ""}</div>
       ${S.meta?.services?.gemini ? `<p class="muted" style="font-size:12.5px;margin:10px 0 0">✓ Lecture des photos par Google Gemini.</p>`
-        : `<p class="muted" style="font-size:12.5px;margin:10px 0 0">Astuce : avec une clé <b>Google Gemini</b> gratuite (⚙ Réglages → Reconnaissance photo), les photos sombres ou les tranches fines sont bien mieux lues, numéros de tome compris.</p>`}
+        : `<p class="muted" style="font-size:12.5px;margin:10px 0 0">Astuce : avec une clé <b>Google Gemini</b> gratuite (${ic("gear")} Réglages → Reconnaissance photo), les photos sombres ou les tranches fines sont bien mieux lues, numéros de tome compris.</p>`}
       <div id="sh-paste" class="hidden" style="margin-top:12px">
         <p class="muted" style="font-size:12.5px;margin:0 0 6px">Une ligne par livre ou par série : <code>Titre ; tomes ; catégorie</code>. Ex. : <code>One Piece ; 1-35, 67 ; manga</code> · <code>Fondation ; Isaac Asimov</code> · <code>Inception ; blu-ray</code></p>
         <textarea class="input" id="sh-text" rows="8" placeholder="Bleach ; 2, 3, 6-8 ; manga&#10;Le Trône de fer l'intégrale 1 ; George R.R. Martin&#10;Jurassic Park Ultimate Trilogy ; blu-ray"></textarea>
@@ -79,9 +80,9 @@ function render() {
   const sel = found.filter((b) => b.sel).length;
   box.innerHTML = `<div class="panel"><div class="row" style="margin-bottom:8px"><h3 class="grow" style="margin:0">${found.length} livre${found.length > 1 ? "s" : ""} lu${found.length > 1 ? "s" : ""}</h3>
       <button class="btn sm" id="sh-all">${sel === found.length ? "Tout décocher" : "Tout cocher"}</button></div>
-    ${groups().map((g) => `<div class="sh-grp">${g.books.length > 1 ? `<div class="sh-gh">📚 ${esc(g.name)} <span class="muted">· ${g.books.length} tomes${g.books.some((b) => b.volume) ? ` (${g.books.map((b) => b.volume).filter(Boolean).join(", ")})` : ""}</span></div>` : ""}
+    ${groups().map((g) => `<div class="sh-grp">${g.books.length > 1 ? `<div class="sh-gh">${ic("series")} ${esc(g.name)} <span class="muted">· ${g.books.length} tomes${g.books.some((b) => b.volume) ? ` (${g.books.map((b) => b.volume).filter(Boolean).join(", ")})` : ""}</span></div>` : ""}
       ${g.books.map((b) => row(b)).join("")}</div>`).join("")}
-    <div class="btns" style="position:sticky;bottom:calc(var(--nav-h) + var(--safe-b) + 8px)"><button class="btn primary" id="sh-add" ${sel ? "" : "disabled"}>➕ Ajouter ${sel} livre${sel > 1 ? "s" : ""}</button></div></div>`;
+    <div class="btns" style="position:sticky;bottom:calc(var(--nav-h) + var(--safe-b) + 8px)"><button class="btn primary" id="sh-add" ${sel ? "" : "disabled"}>${ic("plus")} Ajouter ${sel} livre${sel > 1 ? "s" : ""}</button></div></div>`;
   $$(".sh-row input[type=checkbox]", box).forEach((c) => (c.onchange = () => { byUid(c.dataset.u).sel = c.checked; render(); }));
   $$(".sh-row input.sh-t", box).forEach((i) => (i.onchange = () => { const b = byUid(i.dataset.u); b.match = { ...(b.match || { category: "livre" }), title: i.value }; b.sel = true; render(); }));
   $$(".sh-row input.sh-v", box).forEach((i) => (i.onchange = () => { const b = byUid(i.dataset.u); b.volume = i.value; if (b.match) b.match.volume = i.value; render(); }));
